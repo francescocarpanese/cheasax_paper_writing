@@ -1,0 +1,51 @@
+\section{Validation and Code-to-Code Benchmarks}
+\label{sec:validation}
+
+\subsection{Verification Against Compiled Fortran CHEASE}
+
+We first verify \textsc{cheasax} directly against compiled Fortran \textsc{chease} (\texttt{gfortran -O2}) on three benchmark equilibria: (i) the analytic Solov'ev equilibrium (\texttt{NTCASE=1}), (ii) a nonlinear D-shaped JET equilibrium (\texttt{NTCASE=2}), and (iii) a strongly nonlinear H-mode pedestal equilibrium featuring a sharp edge $p'$ gradient and localized bootstrap $TT'$ current peak.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig1_fortran_vs_jax_2d_contours.png}
+  \caption{Side-by-side 2D poloidal flux contours and pointwise differences between compiled Fortran \textsc{chease} and \textsc{cheasax} coupled Newton across Solov'ev, JET, and H-mode pedestal equilibria.}
+  \label{fig:fortran_contours}
+\end{figure}
+
+Figure~\ref{fig:fortran_contours} demonstrates close agreement in 2D flux contours and magnetic-axis location across all three regimes. On the analytic Solov'ev test, \textsc{cheasax} reproduces the theoretical $O(h^6)$ bicubic Hermite convergence rate down to machine precision. On the stiff H-mode pedestal (Fig.~\ref{fig:hmode_conv}), monolithic coupled Newton converges quadratically in 5 iterations to $\|F\|_\infty < 10^{-12}$, whereas classical Picard iteration exhibits slow linear convergence.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig2_hmode_profiles_and_convergence.png}
+  \caption{H-mode pedestal pressure and current profiles alongside Picard versus coupled Newton residual convergence histories.}
+  \label{fig:hmode_conv}
+\end{figure}
+
+Figure~\ref{fig:speed_batch} summarizes single-equilibrium runtime across mesh resolutions and GPU \texttt{jax.vmap} batch scaling on an NVIDIA RTX~5080 compared against serial Fortran \textsc{chease} on an Intel Core i9-12900K.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig3_speed_and_batch_scaling.png}
+  \caption{Single-equilibrium wall-clock timing (Fortran \textsc{chease} vs.\ \textsc{cheasax} CPU and GPU) and GPU \texttt{jax.vmap} batched parameter-scan throughput.}
+  \label{fig:speed_batch}
+\end{figure}
+
+\subsection{Three-Way Comparison: CHEASAX vs.\ VEQPy vs.\ TEQUILA.jl}
+
+To position \textsc{cheasax} among modern fixed-boundary equilibrium solvers, we reproduce the official \textsc{veqpy} physics validation test suite (all 6/6 tests pass in \textsc{cheasax}) and perform a 3-way accuracy--speed Pareto benchmark against \textsc{veqpy} (Numba backend) and \textsc{tequila.jl} (FE--Fourier--MXH in Julia~1.11) on three reference GEQDSK equilibria: D-shaped Solov'ev (\texttt{SOLOVEV}), tight-aspect-ratio double-null H-mode spherical tokamak (\texttt{CHEASE}), and up-down asymmetric lower-single-null DIII-D (\texttt{EFIT}).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig9_3way_contours_and_q.png}
+  \caption{Three-way comparison of 2D flux surfaces and safety-factor profiles $q(\psi_N)$ for \textsc{cheasax}, \textsc{veqpy}, and \textsc{tequila.jl} against reference GEQDSK equilibria.}
+  \label{fig:3way_contours}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig10_3way_pareto.png}
+  \caption{Accuracy--speed Pareto frontier (cold-start and warm-start timing versus 2D $\psi$ and $q$-profile error) across four resolution tiers for \textsc{cheasax}, \textsc{veqpy}, and \textsc{tequila.jl}.}
+  \label{fig:3way_pareto}
+\end{figure}
+
+As shown in Figs.~\ref{fig:3way_contours}--\ref{fig:3way_pareto}, \textsc{cheasax} matches or surpasses the accuracy of both \textsc{veqpy} and \textsc{tequila.jl} across smooth and sharply shaped X-point geometries, while offering warm-start solve times in the millisecond regime alongside end-to-end JAX differentiability and GPU batching.

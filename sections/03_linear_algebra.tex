@@ -1,0 +1,29 @@
+\section{Hardware-Aware Linear Algebra and Neural Initialization}
+\label{sec:linear_algebra}
+
+Although the coupled Newton system~\eqref{eq:coupled_newton} converges in few iterations, the dominant computational cost lies in assembling and solving the linear system $J(x_k)\,\Delta x_k = -F(x_k)$ at each step. Crucially, the optimal linear algebra strategy differs substantially between CPUs and GPUs.
+
+\subsection{CPU Path: Analytic Bordered Block-Thomas LU, Multigrid, and Chord--Broyden}
+
+Because each bicubic Hermite basis function is supported on at most two adjacent radial shells, ordering the unknowns shell-by-shell reveals that $J(x)$ is an exact \textbf{bordered block-tridiagonal} matrix: a dense $3\times 3$ global axis block $(\psi_c, R_0, Z_0)$ coupled via thin border columns/rows to a block-tridiagonal radial chain of $N_\sigma - 1$ shells of size $4 N_\theta \times 4 N_\theta$ and an outer boundary shell of size $2 N_\theta \times 2 N_\theta$.
+
+We exploit this structure directly in pure JAX:
+\begin{itemize}
+  \item \textbf{Analytic sum-factorized element Jacobian:} Instead of dense automatic differentiation, the exact local element Jacobians are assembled via vectorized quadrature contractions and scattered into the block-tridiagonal bands $(D_i, L_i, U_i)$ and border blocks $(A_{00}, A_{0I}, A_{I0})$.
+  \item \textbf{Bordered Block-Thomas LU:} A Schur-complement reduction on the $3\times 3$ border combined with a radial \texttt{jax.lax.scan} block-LU sweep solves $J\,\Delta x = -F$ in $O(N_\sigma N_\theta^3)$ flops---matching dense double-precision LU to $7.2\times 10^{-11}$ relative error while eliminating $O(N_{\text{dof}}^3)$ scaling.
+  \item \textbf{2-level coarse-to-fine Multigrid:} Cold starts solve first on a coarse mesh (e.g., $10\times 10$) to $10^{-4}$, apply exact $C^1$ bicubic-Hermite prolongation to the fine mesh, and converge in 1--2 fine solves.
+  \item \textbf{Chord / Type-I Broyden warm-start:} When stepping along a transport trajectory or parameter scan, the cached \texttt{BorderedBlockThomasFactor} is reused with zero matrix assembly and zero LU factorization; limited-memory rank-1 Broyden updates maintain superlinear convergence at $\sim 1$\,ms per step on CPU.
+\end{itemize}
+
+\subsection{GPU Path: Colored Sparse AD, FP32 Newton--FGMRES, and \texttt{vmap} Batching}
+
+On GPUs, sequential radial sweeps underutilize massive SIMD parallelism, whereas dense matrix--vector products and batched tensor contractions achieve high throughput. \textsc{cheasax} therefore provides a GPU-optimized solver combining:
+\begin{enumerate}
+  \item \textbf{$O(1)$ graph-colored Jacobian assembly:} Exploiting the 2D local stencil, the entire sparse Jacobian is recovered in a fixed number of parallel forward-mode JVP passes independent of mesh size.
+  \item \textbf{Infrequent explicit FP32 inverse preconditioning:} Inverting $J(x_{\text{ref}})$ once in FP32 yields an explicit right-preconditioner $M^{-1} = J_{\text{f32}}^{-1}$ applied via a single \texttt{cuBLAS SGEMV} inside matrix-free double-precision FGMRES, preserving full FP64 accuracy while refreshing adaptively only when Krylov iterations exceed a threshold.
+  \item \textbf{Batched equilibrium scans via \texttt{jax.vmap}:} Parameter sweeps over shaping and profile families execute concurrently across GPU streaming multiprocessors with sub-millisecond amortized cost per equilibrium.
+\end{enumerate}
+
+\subsection{Scale- and Phase-Invariant Polar-Spectral Neural Initializer}
+
+We also prototype a lightweight ($23.7\text{k}$-parameter) neural warm-start initializer (\texttt{cheasax.ml\_init}) mapping scale- and phase-invariant boundary and profile descriptors to smooth Chebyshev--Fourier modal coefficients, which evaluate on any \texttt{HermiteMesh} in $<0.1$\,ms on CPU. While 2-level geometric multigrid already provides robust, training-free cold starts across arbitrary shaping and pedestal regimes, the neural initializer reduces initial Newton residuals by more than an order of magnitude within its training distribution and complements multigrid for fixed-device control applications.

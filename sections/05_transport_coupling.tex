@@ -1,0 +1,64 @@
+\section{Coupled Transport--Equilibrium Simulations}
+\label{sec:transport_coupling}
+
+A primary motivation for fast, warm-started Grad--Shafranov solvers is self-consistent coupling with 1D core transport simulators, where the equilibrium and its flux-surface-averaged metric coefficients must be recomputed at every transport time step (and inner Picard/Fable iteration).
+
+\subsection{TORAX--Fable Coupling Protocol}
+
+We implement the \texttt{Engine2D} interface of \textsc{chease-fs}~\cite{cheasefs2025} inside \texttt{cheasax.torax\_coupling}, enabling \textsc{cheasax} to drop directly into the \textsc{torax}--Fable \texttt{CouplingDriver} alongside compiled Fortran \textsc{chease} and the \textsc{chease-fs} neural surrogate. Two optimizations drive coupled performance:
+\begin{enumerate}
+  \item \textbf{Temporal warm-starting:} The converged equilibrium state $x^{(n)}$ from the previous transport step initializes Newton at step $n+1$, reducing convergence to 1--2 iterations.
+  \item \textbf{Adaptive infrequent Jacobian reuse:} Rather than refactorizing at every transport call, the preconditioned operator (Bordered Block-Thomas LU on CPU, or FP32 $J^{-1}$ on GPU) is cached and refreshed only when iteration counts exceed a threshold.
+  \item \textbf{Fused flux-surface averaging:} Computation of all 17 \textsc{chease} metric and flux-surface-averaged profiles executes inside the same JIT-compiled kernel as the GS solve.
+\end{enumerate}
+
+\subsection{ITER Hybrid Flat-Top and Current Ramp-Up Benchmarks}
+
+Table~\ref{tab:torax_coupling} and Figs.~\ref{fig:torax_traj}--\ref{fig:torax_all6} report results on the ITER hybrid flat-top (\texttt{iterhybrid}, $5\,\text{s}$, $10.5\,\text{MA}$) and current ramp-up (\texttt{iterhybrid\_rampup}, $80\,\text{s}$, $3.0 \to 10.5\,\text{MA}$) scenarios, as well as the extended 6-scenario suite.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Coupled \textsc{torax}--Fable ITER simulation performance: total equilibrium wall time, median per-call time, and trajectory error relative to compiled Fortran \textsc{chease}.}
+  \label{tab:torax_coupling}
+  \begin{tabular}{llrrr}
+    \toprule
+    Scenario & Equilibrium Engine & Total Eq.\ Time (s) & Median Call (ms) & Traj.\ Error (\%) \\
+    \midrule
+    \texttt{iterhybrid} (5\,s)
+      & Fortran \textsc{chease} (CPU)       & 538.5 & --    & 0.000 (ref) \\
+      & \textsc{cheasax} Block-Thomas (CPU) & \textbf{3.66} & \textbf{9.26} & \textbf{0.324} \\
+    \midrule
+    \texttt{iterhybrid\_rampup} (80\,s)
+      & Fortran \textsc{chease} (CPU)       & 668.0 & --    & 0.000 (ref) \\
+      & \textsc{chease-fs} Neural Surrogate & 4.06  & --    & -- \\
+      & \textsc{cheasax} Block-Thomas (CPU) & \textbf{5.30} & \textbf{8.28} & \textbf{0.426} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On pure CPU (eliminating host--device transfer overhead), hardware-aware Bordered Block-Thomas \textsc{cheasax} achieves a \textbf{126--147$\times$ speedup} over compiled Fortran \textsc{chease} while maintaining $0.32\%$--$0.43\%$ trajectory agreement across the full discharge---matching the wall-clock regime of the \textsc{chease-fs} neural surrogate without surrogate generalization error or out-of-distribution drift.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig4_torax_coupled_trajectories.png}
+  \caption{Coupled \textsc{torax}--Fable plasma trajectories comparing Fortran \textsc{chease}, the \textsc{chease-fs} neural surrogate, and \textsc{cheasax} on ITER hybrid flat-top and ramp-up scenarios.}
+  \label{fig:torax_traj}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig5_torax_speed_and_accuracy.png}
+  \caption{Equilibrium solve runtime breakdown and trajectory accuracy comparison across engines in coupled \textsc{torax} simulations.}
+  \label{fig:torax_speed}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig6_all_6_scenarios_summary.png}
+  \caption{Summary of accuracy and speedup across all six coupled \textsc{torax} scenarios (ITER and TCV discharges).}
+  \label{fig:torax_all6}
+\end{figure}
+
+\subsection{Outlook: RAPTOR Coupling}
+
+Because \textsc{cheasax} exposes pure-JAX equilibrium and flux-surface-averaging kernels with exact automatic differentiation, the same warm-started Bordered Block-Thomas and GPU FGMRES interfaces extend directly to real-time-capable transport codes such as \textsc{raptor}~\cite{felici2011raptor}, enabling coupled sensitivity propagation and trajectory optimization.

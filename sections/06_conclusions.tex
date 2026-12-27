@@ -1,0 +1,8 @@
+\section{Conclusions}
+\label{sec:conclusions}
+
+We have introduced \textsc{cheasax}, an Apache-2.0 open-source, differentiable JAX reimplementation of the fixed-boundary \textsc{chease} Grad--Shafranov equilibrium solver. By recasting the polar bicubic Hermite finite-element discretization and magnetic-axis location into a single monolithic coupled Newton system, \textsc{cheasax} replaces nested Picard iterations with quadratic convergence to machine precision across smooth and stiff H-mode pedestal equilibria.
+
+Tailoring the linear solver to hardware architecture proves decisive: on CPU, analytic sum-factorized element Jacobians coupled with pure-JAX Bordered Block-Thomas LU, 2-level multigrid, and Chord/Broyden warm-starting deliver two-orders-of-magnitude speedups over compiled Fortran \textsc{chease} in coupled \textsc{torax}--Fable ITER simulations (3.7--5.3\,s vs.\ 539--668\,s, within 0.3--0.4\% trajectory error), approaching neural-surrogate wall-clock speeds while retaining exact first-principles PDE fidelity. On GPU, colored sparse Jacobian assembly, FP32 right-preconditioned Newton--FGMRES, and \texttt{jax.vmap} batching unlock high-throughput parameter scans.
+
+Future work includes completing the \textsc{raptor} coupling benchmark, extending end-to-end adjoint differentiation through coupled transport--equilibrium trajectories for tokamak scenario optimization, and releasing \textsc{cheasax} on PyPI.

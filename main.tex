@@ -1,0 +1,53 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\usepackage{microtype}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+}
+
+\title{%
+  \textbf{CHEASAX: A Differentiable, Hardware-Aware Coupled Newton Formulation of the CHEASE Fixed-Boundary Grad--Shafranov Solver in JAX}%
+}
+
+\author{%
+  Francesco Carpanese\thanks{Swiss Plasma Center (SPC), \'Ecole Polytechnique F\'ed\'erale de Lausanne (EPFL), Lausanne, Switzerland. Email: \texttt{francesco.carpanese@epfl.ch}}%
+}
+
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Fixed-boundary Grad--Shafranov magnetohydrodynamic (MHD) equilibrium solvers are a cornerstone of tokamak scenario modeling, transport--equilibrium coupling, and stability analysis. The legacy Fortran code CHEASE achieves high accuracy via $C^1$ bicubic Hermite finite elements on a polar $(\sigma,\theta)$ mesh, but relies on nested Picard iterations with an outer magnetic-axis fixed-point loop, lacks automatic differentiation, and is tied to serial CPU execution. We present \textsc{cheasax}, an open-source, end-to-end differentiable reimplementation of the fixed-boundary CHEASE formulation in JAX. \textsc{cheasax} replaces the nested Picard--axis iteration with a monolithic coupled Newton system over the finite-element degrees of freedom, magnetic axis coordinates $(R_0, Z_0)$, and axis flux $\psi_{\text{axis}}$, converging quadratically to machine precision ($\|F\|_\infty < 10^{-12}$) in 4--6 iterations even for stiff H-mode pedestal profiles. To maximize performance across hardware architectures, we combine an analytic sum-factorized element Jacobian and pure-JAX Bordered Block-Thomas LU factorization ($O(N_\sigma N_\theta^3)$) with 2-level multigrid and Chord/Broyden warm-starting on CPU, alongside colored sparse Jacobian assembly, FP32 right-preconditioned Newton--FGMRES, and \texttt{jax.vmap} batched parameter scans on GPU. We further investigate a scale- and phase-invariant polar-spectral neural initializer for cold-start acceleration. Benchmarks demonstrate machine-precision agreement with Fortran CHEASE, competitive accuracy--speed Pareto frontiers against modern fixed-boundary solvers (VEQPy and TEQUILA.jl), and two-orders-of-magnitude speedups in self-consistent coupled TORAX--Fable ITER simulations (3.7--5.3\,s total equilibrium time on pure CPU versus 539--668\,s for Fortran CHEASE, matching its trajectory within 0.3--0.4\% while rivaling neural surrogates in wall-clock speed).
+\end{abstract}
+
+\noindent\textbf{Keywords:} Grad--Shafranov equilibrium; CHEASE; Bicubic Hermite finite elements; Coupled Newton--Krylov; Block-Thomas LU; JAX; GPU acceleration; Transport--equilibrium coupling.
+
+\input{sections/01_introduction}
+\input{sections/02_formulation}
+\input{sections/03_linear_algebra}
+\input{sections/04_validation}
+\input{sections/05_transport_coupling}
+\input{sections/06_conclusions}
+
+\section*{Data and Code Availability}
+The core \textsc{cheasax} library is released under the Apache-2.0 license at \url{https://github.com/francescocarpanese/cheasax}. All benchmarking scripts, environment specifications, pinned code versions, and reference datasets required to reproduce the results in this work are available at \url{https://github.com/francescocarpanese/cheasax_analysis}. Reproduction of the Fortran CHEASE baseline requires a CHEASE license from the Swiss Plasma Center (EPFL).
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

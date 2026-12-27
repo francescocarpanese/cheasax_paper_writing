@@ -1,0 +1,19 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Accurate and rapid solution of the axisymmetric fixed-boundary Grad--Shafranov (GS) equation is a fundamental building block of tokamak physics simulations, including integrated transport modeling, MHD stability analysis, real-time flight simulation, and scenario optimization. Among established equilibrium codes, \textsc{chease}~\cite{lutjens1992chease,lutjens1996chease} has served as a community reference for three decades owing to its $C^1$-continuous bicubic Hermite finite-element discretization on a polar $(\sigma,\theta)$ mesh centered on the magnetic axis, which yields sixth-order ($O(h^6)$) spatial convergence for smooth equilibria and direct access to accurate flux-surface derivatives.
+
+Despite its numerical fidelity, legacy Fortran \textsc{chease} presents three practical bottlenecks in modern computational workflows:
+\begin{enumerate}
+  \item \textbf{Nested fixed-point convergence:} \textsc{chease} alternates between solving the linearized GS system on a mesh centered at an estimated axis $(R_0, Z_0)$ and re-centering the coordinate origin via an outer Picard iteration. For stiff H-mode pedestal profiles with localized bootstrap current peaks, this nested iteration degrades to slow linear convergence.
+  \item \textbf{Hardware and batching limitations:} Serial CPU execution and disk-based namelist/file I/O limit throughput in large parameter scans and tightly coupled transport loops such as \textsc{torax}~\cite{torax2024} or \textsc{raptor}~\cite{felici2011raptor}.
+  \item \textbf{Lack of end-to-end differentiability:} Derivatives of equilibrium quantities with respect to profile or shaping parameters require finite differences across external process invocations.
+\end{enumerate}
+
+In this paper we present \textsc{cheasax}, a pure-JAX~\cite{bradbury2018jax} reimplementation of the fixed-boundary \textsc{chease} solver that addresses all three limitations while retaining the exact bicubic Hermite finite-element discretization. Our main contributions are:
+\begin{itemize}
+  \item A \textbf{monolithic coupled Newton formulation} over the finite-element degrees of freedom, magnetic-axis coordinates $(R_0, Z_0)$, and axis flux $\psi_{\text{axis}}$ (Section~\ref{sec:formulation}), eliminating the outer axis fixed-point loop and achieving quadratic convergence to machine precision in 4--6 iterations.
+  \item \textbf{Hardware-aware linear algebra} (Section~\ref{sec:linear_algebra}): an analytic sum-factorized element Jacobian paired with a pure-JAX Bordered Block-Thomas LU solver ($O(N_\sigma N_\theta^3)$), 2-level coarse-to-fine multigrid, and Chord/Broyden warm-starting on CPU, complemented by colored sparse Jacobian assembly, FP32 right-preconditioned Newton--FGMRES, and \texttt{jax.vmap} batching on GPU, plus an exploration of a scale- and phase-invariant neural initializer.
+  \item \textbf{Comprehensive verification and 3-way code benchmarking} (Section~\ref{sec:validation}) against compiled Fortran \textsc{chease}, \textsc{veqpy}~\cite{veqpy2025}, and \textsc{tequila.jl}~\cite{tequila2024} across analytic Solov'ev, JET, stiff H-mode pedestal, double-null spherical tokamak, and lower-single-null DIII-D equilibria.
+  \item \textbf{Self-consistent transport--equilibrium coupling} (Section~\ref{sec:transport_coupling}) inside \textsc{torax}--Fable ITER hybrid flat-top and ramp-up simulations, comparing Fortran \textsc{chease}, the \textsc{chease-fs} neural surrogate~\cite{cheasefs2025}, and GPU/CPU \textsc{cheasax} with warm-starting and adaptive infrequent Jacobian reuse.
+\end{itemize}

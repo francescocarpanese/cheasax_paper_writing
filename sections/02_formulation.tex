@@ -1,0 +1,30 @@
+\section{Mathematical Formulation and Coupled Newton Solver}
+\label{sec:formulation}
+
+\subsection{Fixed-Boundary Grad--Shafranov Equation in Polar Coordinates}
+
+In cylindrical coordinates $(R, \phi, Z)$, the axisymmetric MHD equilibrium is governed by the Grad--Shafranov equation
+\begin{equation}
+  \Delta^* \psi \equiv R \frac{\partial}{\partial R}\!\left(\frac{1}{R}\frac{\partial \psi}{\partial R}\right) + \frac{\partial^2 \psi}{\partial Z^2} = -\mu_0 R^2 p'(\psi) - T(\psi) T'(\psi) \equiv -R j_\phi(\psi, R),
+  \label{eq:gs}
+\end{equation}
+subject to the homogeneous Dirichlet boundary condition $\psi|_{\partial\Omega} = 0$ on a prescribed last closed flux surface (LCFS) $\partial\Omega$. Following \textsc{chease}~\cite{lutjens1996chease}, the plasma cross-section is mapped to polar coordinates $(\sigma, \theta) \in [0, 1] \times [0, 2\pi)$ centered on the magnetic axis $(R_0, Z_0)$:
+\begin{equation}
+  R(\sigma, \theta) = R_0 + \sigma\,\rho_s(\theta; R_0, Z_0)\cos\theta, \qquad
+  Z(\sigma, \theta) = Z_0 + \sigma\,\rho_s(\theta; R_0, Z_0)\sin\theta,
+  \label{eq:polar_map}
+\end{equation}
+where $\rho_s(\theta; R_0, Z_0)$ is the ray distance from $(R_0, Z_0)$ to $\partial\Omega$ along angle $\theta$. For analytic boundaries (Solov'ev, Miller) and general Fourier/MXH~\cite{arbon2021mxh} LCFS descriptions, $\rho_s(\theta; R_0, Z_0)$ is obtained via an implicit ray--boundary intersection solved by scalar Newton iterations with exact implicit differentiation in JAX; for Fourier contours, a Chebyshev harmonic recurrence accelerates evaluation by an order of magnitude while isoparametric cubic-Hermite boundary quadrature preserves exact $1/\sigma$ axis regularity on sharp X-point and double-null shapes.
+
+\subsection{Bicubic Hermite Finite-Element Discretization}
+
+The poloidal flux $\psi(\sigma, \theta)$ is expanded in $C^1$-continuous bicubic Hermite tensor-product basis functions on an $N_\sigma \times N_\theta$ mesh with $4$-point Gauss--Legendre quadrature per cell. Each interior node $(i,j)$ carries four degrees of freedom $(\psi, \partial_\sigma \psi, \partial_\theta \psi, \partial_{\sigma\theta}^2 \psi)$, boundary nodes ($\sigma=1$) retain $(\partial_\sigma \psi, \partial_{\sigma\theta}^2 \psi)$ under $\psi(1,\theta)=0$, and the polar origin ($\sigma=0$) is collapsed into a single scalar degree of freedom $\psi_c = \psi(0,\theta)$ with vanishing first derivatives $(\partial_\sigma \psi = 0, \partial_\theta \psi = 0)$ enforcing regularity and magnetic-axis stationarity.
+
+\subsection{Monolithic Coupled Newton Formulation}
+
+Rather than holding $(R_0, Z_0)$ fixed during the FEM solve and updating the axis in an outer Picard loop, \textsc{cheasax} augments the discrete weak-form residual vector with the exact magnetic-axis stationarity conditions, forming a single nonlinear system
+\begin{equation}
+  F(x) = 0, \qquad x = \bigl[\psi_c,\; R_0,\; Z_0,\; u_{\text{int}},\; u_{\text{bnd}}\bigr]^\top \in \mathbb{R}^{N_{\text{dof}}},
+  \label{eq:coupled_newton}
+\end{equation}
+where $N_{\text{dof}} = 3 + 4(N_\sigma - 1)N_\theta + 2 N_\theta$. Differentiating the polar mapping~\eqref{eq:polar_map} and ray distance $\rho_s(\theta; R_0, Z_0)$ through JAX automatic differentiation yields the exact coupled Jacobian $J(x) = \partial F / \partial x$, capturing all geometric sensitivities $\partial F / \partial R_0$, $\partial F / \partial Z_0$ and profile-normalization sensitivities $\partial F / \partial \psi_c$ simultaneously. Combined with a damped backtracking line search, Eq.~\eqref{eq:coupled_newton} exhibits quadratic convergence to $\|F\|_2 < 10^{-12}$ in 4--6 iterations across both smooth Solov'ev equilibria and strongly nonlinear H-mode pedestals.
