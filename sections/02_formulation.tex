@@ -1,30 +1,144 @@
-\section{Mathematical Formulation and Coupled Newton Solver}
+\section{Problem Formulation and Coupled Newton Discretization}
 \label{sec:formulation}
 
-\subsection{Fixed-Boundary Grad--Shafranov Equation in Polar Coordinates}
+\subsection{Fixed-Boundary Grad--Shafranov Equation and Normalization}
 
-In cylindrical coordinates $(R, \phi, Z)$, the axisymmetric MHD equilibrium is governed by the Grad--Shafranov equation
+In cylindrical coordinates $(R, \phi, Z)$, axisymmetric magnetohydrodynamic (MHD) force balance $\mathbf{J} \times \mathbf{B} = \nabla p$ reduces to the fixed-boundary Grad--Shafranov (GS) elliptic partial differential equation for the poloidal magnetic flux per radian $\psi(R, Z)$:
 \begin{equation}
-  \Delta^* \psi \equiv R \frac{\partial}{\partial R}\!\left(\frac{1}{R}\frac{\partial \psi}{\partial R}\right) + \frac{\partial^2 \psi}{\partial Z^2} = -\mu_0 R^2 p'(\psi) - T(\psi) T'(\psi) \equiv -R j_\phi(\psi, R),
-  \label{eq:gs}
+  \Delta^* \psi \equiv R \frac{\partial}{\partial R}\!\left(\frac{1}{R}\frac{\partial \psi}{\partial R}\right) + \frac{\partial^2 \psi}{\partial Z^2}
+  = -\mu_0 R^2 \frac{dp}{d\psi} - T(\psi)\frac{dT}{d\psi}
+  \equiv -R\, j_\phi(\psi, R) \qquad \text{in } \Omega,
+  \label{eq:gs_strong}
 \end{equation}
-subject to the homogeneous Dirichlet boundary condition $\psi|_{\partial\Omega} = 0$ on a prescribed last closed flux surface (LCFS) $\partial\Omega$. Following \textsc{chease}~\cite{lutjens1996chease}, the plasma cross-section is mapped to polar coordinates $(\sigma, \theta) \in [0, 1] \times [0, 2\pi)$ centered on the magnetic axis $(R_0, Z_0)$:
+subject to the homogeneous Dirichlet condition on the prescribed last closed flux surface (LCFS) $\partial\Omega$:
 \begin{equation}
-  R(\sigma, \theta) = R_0 + \sigma\,\rho_s(\theta; R_0, Z_0)\cos\theta, \qquad
-  Z(\sigma, \theta) = Z_0 + \sigma\,\rho_s(\theta; R_0, Z_0)\sin\theta,
+  \psi(R, Z) = 0 \qquad \text{on } \partial\Omega,
+  \label{eq:gs_bc}
+\end{equation}
+where $p(\psi)$ is the kinetic pressure, $T(\psi) = R B_\phi$ is the toroidal field function, and $j_\phi(\psi, R) = \mu_0 R\, p'(\psi) + T(\psi)T'(\psi)/R$ (up to sign convention). Following the standard \textsc{chease} normalization~\cite{lutjens1992chease,lutjens1996chease} (COCOS~2, $\mu_0 = 1$, reference major radius $R_{0,\text{exp}}$ and vacuum field $B_{0,\text{exp}}$), lengths are normalized by $R_{0,\text{exp}}$, magnetic fields by $B_{0,\text{exp}}$, and poloidal flux by $R_{0,\text{exp}}^2 B_{0,\text{exp}}$. In this convention, positive toroidal current $j_\phi > 0$ corresponds to $\psi < 0$ inside $\Omega$, attaining its unique minimum $\psi_{\min} = \psi(R_a, Z_a) < 0$ at the magnetic axis $(R_a, Z_a) \in \Omega$, with normalized poloidal flux
+\begin{equation}
+  \psi_N = 1 - \frac{\psi}{\psi_{\min}} \in [0, 1], \qquad s = \sqrt{\psi_N} \in [0, 1],
+  \label{eq:psi_norm}
+\end{equation}
+and source current density $j_\phi(\psi, R) = -R\,p'(\psi) - TT'(\psi)/R$.
+
+\subsection{Polar Coordinate Mapping and Differentiable Plasma Boundaries}
+
+Following \textsc{chease}, the plasma cross-section $\Omega$ is mapped onto the logical rectangle $(\sigma, \theta) \in [0, 1] \times [0, 2\pi)$ centered on the magnetic axis $(R_a, Z_a)$:
+\begin{equation}
+  R(\sigma, \theta) = R_a + \sigma\,\rho_s(\theta; R_a, Z_a)\cos\theta, \qquad
+  Z(\sigma, \theta) = Z_a + \sigma\,\rho_s(\theta; R_a, Z_a)\sin\theta,
   \label{eq:polar_map}
 \end{equation}
-where $\rho_s(\theta; R_0, Z_0)$ is the ray distance from $(R_0, Z_0)$ to $\partial\Omega$ along angle $\theta$. For analytic boundaries (Solov'ev, Miller) and general Fourier/MXH~\cite{arbon2021mxh} LCFS descriptions, $\rho_s(\theta; R_0, Z_0)$ is obtained via an implicit ray--boundary intersection solved by scalar Newton iterations with exact implicit differentiation in JAX; for Fourier contours, a Chebyshev harmonic recurrence accelerates evaluation by an order of magnitude while isoparametric cubic-Hermite boundary quadrature preserves exact $1/\sigma$ axis regularity on sharp X-point and double-null shapes.
+where $\rho_s(\theta; R_a, Z_a) > 0$ is the distance from $(R_a, Z_a)$ to $\partial\Omega$ along ray angle $\theta$. The Jacobian determinant of $(R, Z) \mapsto (\sigma, \theta)$ is $J_{\text{pol}} = \sigma \rho_s^2(\theta)$.
 
-\subsection{Bicubic Hermite Finite-Element Discretization}
-
-The poloidal flux $\psi(\sigma, \theta)$ is expanded in $C^1$-continuous bicubic Hermite tensor-product basis functions on an $N_\sigma \times N_\theta$ mesh with $4$-point Gauss--Legendre quadrature per cell. Each interior node $(i,j)$ carries four degrees of freedom $(\psi, \partial_\sigma \psi, \partial_\theta \psi, \partial_{\sigma\theta}^2 \psi)$, boundary nodes ($\sigma=1$) retain $(\partial_\sigma \psi, \partial_{\sigma\theta}^2 \psi)$ under $\psi(1,\theta)=0$, and the polar origin ($\sigma=0$) is collapsed into a single scalar degree of freedom $\psi_c = \psi(0,\theta)$ with vanishing first derivatives $(\partial_\sigma \psi = 0, \partial_\theta \psi = 0)$ enforcing regularity and magnetic-axis stationarity.
-
-\subsection{Monolithic Coupled Newton Formulation}
-
-Rather than holding $(R_0, Z_0)$ fixed during the FEM solve and updating the axis in an outer Picard loop, \textsc{cheasax} augments the discrete weak-form residual vector with the exact magnetic-axis stationarity conditions, forming a single nonlinear system
+Let the closed boundary curve be parameterized as $(R_b(\tau), Z_b(\tau))$ for $\tau \in [0, 2\pi)$. For any ray angle $\theta$ and interior origin $(R_a, Z_a)$, the intersection parameter $\tau^*(\theta; R_a, Z_a)$ satisfies the scalar implicit equation
 \begin{equation}
-  F(x) = 0, \qquad x = \bigl[\psi_c,\; R_0,\; Z_0,\; u_{\text{int}},\; u_{\text{bnd}}\bigr]^\top \in \mathbb{R}^{N_{\text{dof}}},
-  \label{eq:coupled_newton}
+  g(\tau^*; \theta, R_a, Z_a) \equiv \bigl(R_b(\tau^*) - R_a\bigr)\sin\theta - \bigl(Z_b(\tau^*) - Z_a\bigr)\cos\theta = 0,
+  \label{eq:ray_implicit}
 \end{equation}
-where $N_{\text{dof}} = 3 + 4(N_\sigma - 1)N_\theta + 2 N_\theta$. Differentiating the polar mapping~\eqref{eq:polar_map} and ray distance $\rho_s(\theta; R_0, Z_0)$ through JAX automatic differentiation yields the exact coupled Jacobian $J(x) = \partial F / \partial x$, capturing all geometric sensitivities $\partial F / \partial R_0$, $\partial F / \partial Z_0$ and profile-normalization sensitivities $\partial F / \partial \psi_c$ simultaneously. Combined with a damped backtracking line search, Eq.~\eqref{eq:coupled_newton} exhibits quadratic convergence to $\|F\|_2 < 10^{-12}$ in 4--6 iterations across both smooth Solov'ev equilibria and strongly nonlinear H-mode pedestals.
+with positive radial projection $\rho_s = (R_b(\tau^*) - R_a)\cos\theta + (Z_b(\tau^*) - Z_a)\sin\theta > 0$ and exact angular derivative
+\begin{equation}
+  \rho_s'(\theta) \equiv \frac{\partial \rho_s}{\partial \theta}
+  = \rho_s\,\frac{R_b'(\tau^*)\cos\theta + Z_b'(\tau^*)\sin\theta}{Z_b'(\tau^*)\cos\theta - R_b'(\tau^*)\sin\theta}.
+  \label{eq:drho_dt}
+\end{equation}
+In \textsc{cheasax}, Eq.~\eqref{eq:ray_implicit} is solved to machine precision by bracketed scalar Newton iterations in JAX and wrapped in a custom forward-mode differentiation rule (\texttt{jax.custom\_jvp}) implementing the exact Implicit Function Theorem:
+\begin{equation}
+  \dot{\tau}^* = -\frac{\dot{g}(\tau^*; \theta, R_a, Z_a)}{\partial_\tau g(\tau^*; \theta, R_a, Z_a)}.
+  \label{eq:ray_ift}
+\end{equation}
+This avoids differentiating through the Newton loop, reduces XLA compile time, and provides machine-exact geometric sensitivities $\partial \rho_s/\partial R_a$, $\partial \rho_s/\partial Z_a$, and $\partial \rho_s/\partial \mathbf{p}_{\text{bnd}}$ with respect to arbitrary boundary shaping parameters.
+
+\textsc{cheasax} supports four JAX-PyTree boundary classes sharing this interface:
+\begin{itemize}
+  \item \textbf{Analytic boundaries}: Solov'ev (\textsc{chease} \texttt{NSURF=1}) and extended Miller/INTOR (\texttt{NSURF=2}) parametrizations.
+  \item \textbf{Periodic arc-length cubic spline (\texttt{SplineBoundary}, default for generic $(R,Z)$ lists)}: Directly interpolates an arbitrary closed contour $\{(R_k, Z_k)\}_{k=1}^N$ with $C^2$ periodic cubic splines in normalized chord arc length $\tau \in [0, 2\pi)$ (analogous to \textsc{chease} \texttt{NSURF=6}/\texttt{BNDSPL}), avoiding Fourier harmonic truncation on experimental or X-point shapes.
+  \item \textbf{Real Fourier harmonics (\texttt{FourierBoundary}, opt-in)}: Smooth $M$-harmonic expansion evaluated together with its derivatives via a Chebyshev trigonometric recurrence (eliminating $O(M)$ transcendental calls per ray step).
+\end{itemize}
+For general contours with sharp X-point or double-null features (\texttt{SplineBoundary} and \texttt{FourierBoundary}), \textsc{cheasax} optionally uses \emph{isoparametric cubic-Hermite boundary quadrature}: $(\rho_s, \rho_s')$ are evaluated at the angular mesh nodes $\theta_j$ and interpolated to interior Gauss points using the same 1D cubic Hermite basis as $\psi$, preserving exact $1/\sigma$ axis regularity in the innermost radial ring without quadrature aliasing near X-points.
+
+\subsection{Weak Formulation and $C^1$ Bicubic Hermite Finite Elements}
+
+Multiplying Eq.~\eqref{eq:gs_strong} by $v/R$ for any test function $v \in H^1_0(\Omega)$ and integrating by parts over $\Omega$ yields the symmetric Galerkin weak form:
+\begin{equation}
+  \iint_\Omega \frac{1}{R}\,\nabla v \cdot \nabla \psi\, dR\, dZ
+  = -\iint_\Omega v\, j_\phi(\psi, R)\, dR\, dZ \qquad \forall\, v \in H^1_0(\Omega).
+  \label{eq:weak_rz}
+\end{equation}
+Transforming the gradient into boundary-fitted polar coordinates $(\sigma, \theta)$ via Eq.~\eqref{eq:polar_map} gives
+\begin{equation}
+  \nabla\psi \cdot \nabla v = \frac{1}{\rho_s^2}\!\left[
+    \frac{\partial \psi}{\partial \sigma}\frac{\partial v}{\partial \sigma}
+    + \left(\frac{1}{\sigma}\frac{\partial \psi}{\partial \theta} - \frac{\rho_s'}{\rho_s}\frac{\partial \psi}{\partial \sigma}\right)
+      \left(\frac{1}{\sigma}\frac{\partial v}{\partial \theta} - \frac{\rho_s'}{\rho_s}\frac{\partial v}{\partial \sigma}\right)
+  \right].
+  \label{eq:grad_polar}
+\end{equation}
+Since $dR\,dZ = \sigma \rho_s^2\, d\sigma\, d\theta$, the factors of $\rho_s^2$ cancel identically in the stiffness integral:
+\begin{equation}
+  \int_0^1\!\int_0^{2\pi} \frac{\sigma}{R(\sigma,\theta)}\!\left[
+    \psi_\sigma v_\sigma + V(\psi)\, V(v)
+  \right] d\theta\, d\sigma
+  + \int_0^1\!\int_0^{2\pi} v\, j_\phi(\psi, R)\,\rho_s^2 \sigma\, d\theta\, d\sigma = 0,
+  \label{eq:weak_polar}
+\end{equation}
+where $V(\psi) \equiv \sigma^{-1}\psi_\theta - (\rho_s'/\rho_s)\psi_\sigma$.
+
+The logical domain $[0,1]\times[0,2\pi)$ is partitioned into $N_\sigma \times N_\theta$ rectangular elements $[\sigma_i, \sigma_{i+1}] \times [\theta_j, \theta_{j+1}]$ (supporting uniform or user-packed radial grids and uniform or constant-area \texttt{NDIFT=1} angular grids), with $Q \times Q$ tensor-product Gauss--Legendre quadrature ($Q=4$ by default). On each element of width $h$, the 1D cubic Hermite basis functions in local coordinate $\xi \in [0,1]$ are
+\begin{align}
+  H_0(\xi) &= (1-\xi)^2(1+2\xi), & H_1(\xi) &= h\,\xi(1-\xi)^2, \nonumber\\
+  H_2(\xi) &= \xi^2(3-2\xi),     & H_3(\xi) &= h\,\xi^2(\xi-1),
+  \label{eq:hermite_1d}
+\end{align}
+generating a $C^1$-continuous tensor-product approximation with four degrees of freedom $(\psi, \psi_\sigma, \psi_\theta, \psi_{\sigma\theta})$ at every mesh node $(i,j)$ (periodic in $j \bmod N_\theta$). Both field evaluation at quadrature points and residual assembly are written as sum-factorized tensor contractions (via \texttt{jnp.einsum}), avoiding explicit $16\times 16$ element loops and compiling to fused SIMD/GPU kernels.
+
+\paragraph{Boundary conditions and polar-origin regularity.}
+On the plasma boundary ($\sigma = 1$), $\psi(1,\theta) = 0$ implies $\psi = \psi_\theta = 0$ at all $N_\theta$ boundary nodes, leaving $2 N_\theta$ edge unknowns $(\psi_\sigma, \psi_{\sigma\theta})$. At the polar origin ($\sigma = 0$), single-valuedness and $C^1$ regularity in Cartesian $(R,Z)$ require $\psi(0,\theta) = \psi_c$, $\psi_\theta(0,\theta) = 0$, and the linear coupling (\textsc{chease} \texttt{center.f90}, Eq.~(14) of~\cite{lutjens1992chease}):
+\begin{equation}
+  \psi_\sigma(0, \theta_j) = c_{R1,j}\,\psi_R + c_{Z1,j}\,\psi_Z, \qquad
+  \psi_{\sigma\theta}(0, \theta_j) = c_{R3,j}\,\psi_R + c_{Z3,j}\,\psi_Z,
+  \label{eq:center_regularity}
+\end{equation}
+where $(\psi_R, \psi_Z) \equiv (\partial_R \psi, \partial_Z \psi)|_{(R_a, Z_a)}$ and
+\begin{align}
+  c_{R1,j} &= \rho_s(\theta_j)\cos\theta_j, & c_{Z1,j} &= \rho_s(\theta_j)\sin\theta_j, \nonumber\\
+  c_{R3,j} &= \rho_s'(\theta_j)\cos\theta_j - \rho_s(\theta_j)\sin\theta_j, &
+  c_{Z3,j} &= \rho_s'(\theta_j)\sin\theta_j + \rho_s(\theta_j)\cos\theta_j.
+  \label{eq:center_weights}
+\end{align}
+Denoting by $P(R_a, Z_a)$ the linear prolongation operator mapping the reduced nodal vector $[\psi_c, \psi_R, \psi_Z, u_{\text{int}}, u_{\text{bnd}}]^\top \in \mathbb{R}^{N_{\text{dof}}}$ to the full $(N_\sigma+1)\times N_\theta \times 4$ nodal tensor, the total reduced DOF count is
+\begin{equation}
+  N_{\text{dof}} = 3 + 4(N_\sigma - 1)N_\theta + 2 N_\theta.
+  \label{eq:ndof}
+\end{equation}
+
+\subsection{Monolithic Coupled Newton Formulation vs.\ Classical Nested Picard}
+
+In legacy Fortran \textsc{chease} (\texttt{ballit.f90} and \texttt{nonlin.f90}), the polar origin $(R_a, Z_a)$ is held fixed while a Picard iteration repeatedly solves $K(R_a, Z_a)\, u^{(k+1)} = b(u^{(k)}, \psi_{\min}^{(k)})$ until the $L_2$ iterate increment $\|\psi^{(k+1)} - \psi^{(k)}\|_{L_2}$ falls below \texttt{EPSLON}; an outer loop then re-centers $(R_a, Z_a)$ to the newly located minimum of $\psi$ (typically only once after a coarse pass with hardcoded tolerance $\texttt{EPNON0} = 10^{-6}$). This nested strategy has two weaknesses: (i) linear convergence (or stagnation/oscillation without tuned under-relaxation) on stiff H-mode pedestals with strong edge pressure gradients and bootstrap current peaks, and (ii) residual off-centering $|R_{\text{mag}} - R_a| \sim 10^{-5}$ unless external restart loops (\texttt{NOPT=-2}) are invoked.
+
+\textsc{cheasax} eliminates both bottlenecks by formulating a \textbf{single monolithic coupled nonlinear system} of size $N_{\text{dof}} \times N_{\text{dof}}$. Specifically, we impose magnetic-axis stationarity $\psi_R = \psi_Z = 0$ \emph{algebraically in the trial space}—so the center nodal values are simply $(\psi_c, 0, 0, 0)$—and promote the unknown magnetic-axis coordinates $(R_a, Z_a)$ directly into the state vector:
+\begin{equation}
+  x = \bigl[\psi_c,\; R_a,\; Z_a,\; u_{\text{int}},\; u_{\text{bnd}}\bigr]^\top \in \mathbb{R}^{N_{\text{dof}}}.
+  \label{eq:coupled_state}
+\end{equation}
+Denoting by $r_{\text{full}}(x)$ the unconstrained nodal weak-form residual of Eq.~\eqref{eq:weak_polar} evaluated on $u_{\text{full}} = \mathcal{P}_0(x)$ (with $\psi_R = \psi_Z = 0$ enforced), we project $r_{\text{full}}$ onto the \emph{full} Galerkin test space via $P(R_a, Z_a)^\top$:
+\begin{equation}
+  F(x) \equiv P(R_a, Z_a)^\top\, r_{\text{full}}(x) = 0,
+  \label{eq:coupled_residual}
+\end{equation}
+whose first three components are explicitly
+\begin{align}
+  F_0(x) &= \sum_{j=0}^{N_\theta - 1} r_{\text{full}}[0, j, 0], \nonumber\\
+  F_1(x) &= \sum_{j=0}^{N_\theta - 1} \bigl(c_{R1,j}\, r_{\text{full}}[0, j, 1] + c_{R3,j}\, r_{\text{full}}[0, j, 3]\bigr), \nonumber\\
+  F_2(x) &= \sum_{j=0}^{N_\theta - 1} \bigl(c_{Z1,j}\, r_{\text{full}}[0, j, 1] + c_{Z3,j}\, r_{\text{full}}[0, j, 3]\bigr).
+  \label{eq:axis_residuals}
+\end{align}
+Equations $F_1(x) = F_2(x) = 0$ test the weak form against the two Cartesian dipole modes at $\sigma=0$ while the trial space enforces $\nabla\psi(R_a, Z_a) = 0$, uniquely locking $(R_a, Z_a)$ to the exact discrete magnetic axis and $\psi_c$ to the exact axis flux $\psi_{\min}$ simultaneously with all interior and boundary FEM degrees of freedom.
+
+Solving Eq.~\eqref{eq:coupled_residual} by damped Newton iteration
+\begin{equation}
+  J(x_k)\,\Delta x_k = -F(x_k), \qquad x_{k+1} = x_k + \alpha_k\,\Delta x_k, \qquad J(x_k) = \frac{\partial F}{\partial x}\Big|_{x_k},
+  \label{eq:newton_step}
+\end{equation}
+with Armijo backtracking on $\|F(x)\|_2$ (preserving $\psi_c < 0$ and keeping $(R_a, Z_a)$ strictly inside $\Omega$), captures every geometric sensitivity $\partial F/\partial R_a$, $\partial F/\partial Z_a$ (via Eq.~\eqref{eq:ray_ift}) and profile-normalization sensitivity $\partial F/\partial \psi_c$ in a single step. Consequently, Eq.~\eqref{eq:newton_step} exhibits quadratic convergence to $\|F(x)\|_2 < 10^{-12}$ in 4--6 iterations with full steps ($\alpha_k = 1$) across both smooth Solov'ev equilibria and strongly nonlinear H-mode pedestals.

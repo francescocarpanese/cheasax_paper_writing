@@ -1,29 +1,114 @@
-\section{Hardware-Aware Linear Algebra and Neural Initialization}
+\section{Hardware-Aware Linear Algebra, Warm-Starting, and Nonlinear Inputs}
 \label{sec:linear_algebra}
 
-Although the coupled Newton system~\eqref{eq:coupled_newton} converges in few iterations, the dominant computational cost lies in assembling and solving the linear system $J(x_k)\,\Delta x_k = -F(x_k)$ at each step. Crucially, the optimal linear algebra strategy differs substantially between CPUs and GPUs.
+Recasting fixed-boundary \textsc{chease} as a monolithic differentiable Newton system~\eqref{eq:newton_step} unlocks the full toolkit of modern numerical linear algebra, accelerator parallelism, warm-started iterative coupling, and nonlinear profile constraints. Because CPU and GPU architectures exhibit fundamentally different latency--bandwidth trade-offs, \textsc{cheasax} exposes tailored linear solvers sharing the exact same residual $F(x)$.
 
-\subsection{CPU Path: Analytic Bordered Block-Thomas LU, Multigrid, and Chord--Broyden}
+\subsection{Bordered Block-Tridiagonal Structure of the Coupled Jacobian}
 
-Because each bicubic Hermite basis function is supported on at most two adjacent radial shells, ordering the unknowns shell-by-shell reveals that $J(x)$ is an exact \textbf{bordered block-tridiagonal} matrix: a dense $3\times 3$ global axis block $(\psi_c, R_0, Z_0)$ coupled via thin border columns/rows to a block-tridiagonal radial chain of $N_\sigma - 1$ shells of size $4 N_\theta \times 4 N_\theta$ and an outer boundary shell of size $2 N_\theta \times 2 N_\theta$.
-
-We exploit this structure directly in pure JAX:
+Ordering the reduced unknowns shell-by-shell along the radial coordinate ($i = 1, \dots, N_\sigma-1$ interior shells of size $4 N_\theta$ followed by the outer boundary shell $i = N_\sigma$ of size $2 N_\theta$), the exact coupled Jacobian $J(x) = \partial F / \partial x$ has a clean \textbf{bordered block-tridiagonal} block partition:
+\begin{equation}
+  J(x) =
+  \begin{pmatrix}
+    A_{00} & A_{0I} \\
+    A_{I0} & T
+  \end{pmatrix},
+  \qquad
+  T =
+  \begin{pmatrix}
+    D_1 & U_1 &        &         & \\
+    L_1 & D_2 & U_2    &         & \\
+        & \ddots & \ddots & \ddots & \\
+        &        & L_{N_\sigma-2} & D_{N_\sigma-1} & U_b \\
+        &        &                & L_b            & D_b
+  \end{pmatrix},
+  \label{eq:bordered_bt}
+\end{equation}
+where:
 \begin{itemize}
-  \item \textbf{Analytic sum-factorized element Jacobian:} Instead of dense automatic differentiation, the exact local element Jacobians are assembled via vectorized quadrature contractions and scattered into the block-tridiagonal bands $(D_i, L_i, U_i)$ and border blocks $(A_{00}, A_{0I}, A_{I0})$.
-  \item \textbf{Bordered Block-Thomas LU:} A Schur-complement reduction on the $3\times 3$ border combined with a radial \texttt{jax.lax.scan} block-LU sweep solves $J\,\Delta x = -F$ in $O(N_\sigma N_\theta^3)$ flops---matching dense double-precision LU to $7.2\times 10^{-11}$ relative error while eliminating $O(N_{\text{dof}}^3)$ scaling.
-  \item \textbf{2-level coarse-to-fine Multigrid:} Cold starts solve first on a coarse mesh (e.g., $10\times 10$) to $10^{-4}$, apply exact $C^1$ bicubic-Hermite prolongation to the fine mesh, and converge in 1--2 fine solves.
-  \item \textbf{Chord / Type-I Broyden warm-start:} When stepping along a transport trajectory or parameter scan, the cached \texttt{BorderedBlockThomasFactor} is reused with zero matrix assembly and zero LU factorization; limited-memory rank-1 Broyden updates maintain superlinear convergence at $\sim 1$\,ms per step on CPU.
+  \item $A_{00} \in \mathbb{R}^{3\times 3}$ and $A_{I0} \in \mathbb{R}^{(N_{\text{dof}}-3)\times 3}$ collect the exact sensitivities with respect to the three global axis unknowns $(\psi_c, R_a, Z_a)$, evaluated in only \textbf{three forward-mode AD JVP passes} of $F(x)$ (covering all geometric ray derivatives and $\partial j_\phi/\partial \psi_c$ without hand-differentiation);
+  \item $A_{0I} \in \mathbb{R}^{3 \times 4 N_\theta}$ couples the center residuals $(F_0, F_1, F_2)$ \emph{exclusively} to the innermost interior shell $i = 1$;
+  \item $T$ is strictly block-tridiagonal across radial shells because each bicubic Hermite basis function is supported on at most two adjacent radial elements.
+\end{itemize}
+For all interior and boundary flux degrees of freedom, the local element Jacobian blocks of $T$ and $A_{0I}$ are assembled analytically in a single vectorized quadrature contraction using one scalar JVP for $\partial j_\phi/\partial \psi$ at all Gauss points:
+\begin{equation}
+  J^{(e)}_{ab} = \iint_{e} \left[
+    \frac{\sigma}{R}\bigl(\partial_\sigma \phi_a \partial_\sigma \phi_b + V(\phi_a) V(\phi_b)\bigr)
+    + \frac{\partial j_\phi}{\partial \psi}\,\rho_s^2 \sigma\, \phi_a \phi_b
+  \right] d\sigma\, d\theta,
+  \label{eq:analytic_elem_jac}
+\end{equation}
+reducing CPU Jacobian assembly time by an order of magnitude compared to graph-colored AD while matching exact dense \texttt{jax.jacfwd} to machine precision.
+
+\subsection{CPU Path: Bordered Block-Thomas LU, 2-Level Multigrid, and Chord--Broyden}
+
+Exploiting Eq.~\eqref{eq:bordered_bt}, \textsc{cheasax} implements a 100\% pure-JAX, JIT- and \texttt{vmap}-compatible \textbf{Bordered Block-Thomas LU} direct solver:
+\begin{enumerate}
+  \item \emph{Boundary Schur reduction}: Factor the $2N_\theta \times 2N_\theta$ outer block $D_b$ and fold $-U_b D_b^{-1} L_b$ into $D_{N_\sigma-1}$.
+  \item \emph{Radial block-Thomas LU sweep}: Factor the $(N_\sigma - 1)$ uniform $4N_\theta \times 4N_\theta$ blocks sequentially via \texttt{jax.lax.scan}, forming $\hat{D}_k = D_k - L_{k-1}\hat{D}_{k-1}^{-1} U_{k-1}$.
+  \item \emph{$3\times 3$ border Schur complement}: Solve $T Y = A_{I0}$ (three RHS columns) via block forward/back-substitution, form $S = A_{00} - A_{0I} Y_1 \in \mathbb{R}^{3\times 3}$, and invert $S$ directly.
+\end{enumerate}
+This reduces direct linear-solve complexity from dense $O(N_\sigma^3 N_\theta^3)$ to \textbf{$O(N_\sigma N_\theta^3)$} (matching dense \texttt{jnp.linalg.solve} to $7.2 \times 10^{-11}$ relative error). Two standard Newton accelerations build directly on this factorization:
+\begin{itemize}
+  \item \textbf{2-level coarse-to-fine Multigrid (cold starts)}: Solves first on a coarse mesh (e.g.\ $10\times 10$) to $10^{-4}$, applies exact $C^1$ bicubic-Hermite prolongation onto the fine mesh, and converges in 1--2 fine solves with a single fine-mesh factorization.
+  \item \textbf{Chord / limited-memory Good-Broyden warm-starting (iterative coupling)}: Reuses a cached \texttt{BorderedBlockThomasFactor} $H_0 = J(x_{\text{ref}})^{-1}$ across nearby equilibria (e.g.\ consecutive transport time steps) with zero matrix assembly, zero LU factorization, and zero Krylov inner loops. Limited-memory rank-1 inverse Broyden updates
+  \begin{equation}
+    H_{m+1} v = H_m v + \frac{s_m - H_m y_m}{s_m^\top H_m y_m}\,(s_m^\top H_m v),
+    \qquad s_m = x_{m+1} - x_m,\;\; y_m = F(x_{m+1}) - F(x_m),
+    \label{eq:broyden}
+  \end{equation}
+  restore superlinear convergence at $\sim 1$--$2\,\text{ms}$ per iteration on CPU, refreshing $H_0$ adaptively only when iteration counts exceed a threshold.
 \end{itemize}
 
 \subsection{GPU Path: Colored Sparse AD, FP32 Newton--FGMRES, and \texttt{vmap} Batching}
 
-On GPUs, sequential radial sweeps underutilize massive SIMD parallelism, whereas dense matrix--vector products and batched tensor contractions achieve high throughput. \textsc{cheasax} therefore provides a GPU-optimized solver combining:
+On GPUs, sequential radial sweeps expose limited parallelism, whereas dense matrix--vector products and batched tensor contractions saturate hardware throughput. \textsc{cheasax} therefore provides a GPU-oriented Newton--Krylov solver:
 \begin{enumerate}
-  \item \textbf{$O(1)$ graph-colored Jacobian assembly:} Exploiting the 2D local stencil, the entire sparse Jacobian is recovered in a fixed number of parallel forward-mode JVP passes independent of mesh size.
-  \item \textbf{Infrequent explicit FP32 inverse preconditioning:} Inverting $J(x_{\text{ref}})$ once in FP32 yields an explicit right-preconditioner $M^{-1} = J_{\text{f32}}^{-1}$ applied via a single \texttt{cuBLAS SGEMV} inside matrix-free double-precision FGMRES, preserving full FP64 accuracy while refreshing adaptively only when Krylov iterations exceed a threshold.
-  \item \textbf{Batched equilibrium scans via \texttt{jax.vmap}:} Parameter sweeps over shaping and profile families execute concurrently across GPU streaming multiprocessors with sub-millisecond amortized cost per equilibrium.
+  \item \textbf{$O(1)$ graph-colored Jacobian assembly}: Exploiting the fixed 2D nearest-neighbor Hermite stencil, the entire sparse Jacobian is recovered in a constant number of parallel forward-mode JVP passes independent of $(N_\sigma, N_\theta)$.
+  \item \textbf{Infrequent FP32 right-preconditioned Newton--FGMRES}: Computing an explicit single-precision inverse $M^{-1} = \bigl(\text{float32}(J(x_{\text{ref}}))\bigr)^{-1}$ once and applying it via a single \texttt{cuBLAS SGEMV} inside matrix-free FP64 Flexible GMRES (with Eisenstat--Walker forcing tolerances) preserves full FP64 equilibrium accuracy while amortizing factorization across dozens to hundreds of warm-started calls.
+  \item \textbf{Batched parameter scans via \texttt{jax.vmap}}: Because boundaries, profiles, and solver states are JAX PyTrees, a single JIT-compiled kernel executes ensembles of $B = 32$--$512$ equilibria concurrently across GPU streaming multiprocessors with zero recompilation whenever array shapes remain fixed.
 \end{enumerate}
 
-\subsection{Scale- and Phase-Invariant Polar-Spectral Neural Initializer}
+\subsection{Nonlinear Profile Prescriptions: Monolithic $(p', j_{\text{tor}})$ Coupled Newton}
 
-We also prototype a lightweight ($23.7\text{k}$-parameter) neural warm-start initializer (\texttt{cheasax.ml\_init}) mapping scale- and phase-invariant boundary and profile descriptors to smooth Chebyshev--Fourier modal coefficients, which evaluate on any \texttt{HermiteMesh} in $<0.1$\,ms on CPU. While 2-level geometric multigrid already provides robust, training-free cold starts across arbitrary shaping and pedestal regimes, the neural initializer reduces initial Newton residuals by more than an order of magnitude within its training distribution and complements multigrid for fixed-device control applications.
+In integrated tokamak modeling, transport codes and experimental reconstructions frequently prescribe the pressure gradient $p'(\psi_N)$ together with a \emph{flux-surface-averaged toroidal current density} $j_{\text{tor}}(\psi_N)$ rather than $TT'(\psi_N)$ directly. Two standard conventions relate $TT'(\psi_N)$ to the prescribed $(p', j_{\text{tor}})$:
+\begin{align}
+  \text{IMAS / \textsc{chease} \texttt{NSTTP=3}:} \quad
+  j_{\text{tor}}(\psi_N) &\equiv \frac{\langle j_\phi / R\rangle}{\langle 1/R\rangle}
+  \;\Longrightarrow\;
+  TT'(\psi_N; x) = -\frac{\langle 1/R\rangle(\psi_N; x)\, j_{\text{tor}}(\psi_N) + p'(\psi_N)}{\langle 1/R^2\rangle(\psi_N; x)},
+  \label{eq:jtor_imas} \\
+  \text{\textsc{chease} \texttt{NSTTP=2}:} \quad
+  I^*(\psi_N) &\equiv \langle j_\phi\rangle
+  \;\Longrightarrow\;
+  TT'(\psi_N; x) = -\frac{I^*(\psi_N) + \langle R\rangle(\psi_N; x)\, p'(\psi_N)}{\langle 1/R\rangle(\psi_N; x)}.
+  \label{eq:jtor_avg}
+\end{align}
+Because the flux-surface averages $\langle R\rangle$, $\langle 1/R\rangle$, and $\langle 1/R^2\rangle$ depend nonlinearly on the unknown flux $\psi$, legacy \textsc{chease} (\texttt{itipr.f90}) wraps an additional middle fixed-point loop around the inner Picard solver, yielding a triple nested loop (\texttt{BALLIT} $\to$ \texttt{ITIPR} $\to$ \texttt{NONLIN}).
+
+In \textsc{cheasax}, we absorb Eqs.~\eqref{eq:jtor_imas}--\eqref{eq:jtor_avg} directly into the monolithic Newton residual $F_{\text{jtor}}(x) = 0$:
+\begin{enumerate}
+  \item On $K_{\text{fs}}$ radial knots $s_k = \sqrt{\psi_{N,k}} \in (0, 1)$ and $M_\theta$ poloidal rays $\theta_m$, trace the flux-surface radii $\sigma^*(s_k, \theta_m; u, \psi_c)$ solving $\psi(\sigma^*, \theta_m; u) - \psi_c(1 - s_k^2) = 0$ via vectorized Newton steps.
+  \item Evaluate the exact flux-surface weights $w_{km} = R_{km}\rho_s(\theta_m)^2\sigma^*_{km}/(\partial_\sigma\psi_{km})\,\Delta\theta$, compute $(\langle R\rangle, \langle 1/R\rangle, \langle 1/R^2\rangle)$ on $s_k$, and evaluate $TT'(s_k; x)$ via Eq.~\eqref{eq:jtor_imas} or~\eqref{eq:jtor_avg}.
+  \item Interpolate $TT'(s; x)$ onto all FEM Gauss points with a differentiable natural cubic spline (using a precomputed linear second-derivative operator $D_2$) and evaluate the standard weak-form residual $F(x)$.
+\end{enumerate}
+Differentiating $\sigma^*(s_k, \theta_m; u, \psi_c)$ analytically via the Implicit Function Theorem yields
+\begin{equation}
+  \dot{\sigma}^*_{km} = -\frac{\psi(\sigma^*_{km}, \theta_m; \dot{u}) - \dot{\psi}_c(1 - s_k^2)}{\partial_\sigma \psi(\sigma^*_{km}, \theta_m; u)}.
+  \label{eq:sigma_ift}
+\end{equation}
+Critically, the total Jacobian decomposes as a \textbf{low-rank global perturbation} of the local bordered block-tridiagonal Jacobian:
+\begin{equation}
+  J_{\text{total}}(x) = J_{\text{local}}(x) + \frac{\partial F}{\partial (TT'_k)}\frac{\partial (TT'_k)}{\partial x},
+  \qquad \operatorname{rank}\!\left(\frac{\partial F}{\partial (TT'_k)}\frac{\partial (TT'_k)}{\partial x}\right) \le K_{\text{fs}}.
+  \label{eq:jtor_lowrank}
+\end{equation}
+Consequently, right-preconditioning matrix-free FGMRES with our exact Bordered Block-Thomas LU factor of $J_{\text{local}}(x_k)$ clusters the preconditioned spectrum tightly around unity, converging in only \textbf{3--6 Krylov matvecs per Newton step}. Furthermore, caching the primal traced contours $(\sigma^*_{km}, \partial_\sigma\psi_{km})$ once per Newton iteration eliminates all ray-tracing loops inside every FGMRES matvec while preserving the exact IFT Jacobian~\eqref{eq:sigma_ift} to machine precision. The resulting monolithic solver converges quadratically to $\|F_{\text{jtor}}\|_2 < 10^{-12}$ in 4--5 Newton iterations with no outer \texttt{ITIPR} loop.
+
+\subsection{Configurable Outputs, Flux-Surface Averaging, and Standards Export}
+
+To keep inner solver and transport-coupling loops free of post-processing overhead, \textsc{cheasax} separates solving from configurable output generation (\texttt{OutputConfig} and \texttt{EquilibriumScale}):
+\begin{itemize}
+  \item \textbf{Default global summary}: Computes exact coupled residuals ($\|F\|_2$, $\|F_{\text{axis}}\|_2$, \textsc{chease}-equivalent \texttt{SCHECK}), magnetic axis, current, energies, beta metrics ($\beta_p$, $\beta_t$, $\beta_N$, $\beta^*$), internal inductance $l_i(3)$, LCFS shaping scalars, and $(q_0, q_{95}, q_{\text{edge}})$ in both normalized \textsc{chease} and physical MKSA units.
+  \item \textbf{On-demand 1D flux-surface averages and 2D grids}: Vectorized ray-traced 1D profiles ($q$, magnetic shear, $I_p$, $V'$, IMAS metric coefficients \texttt{gm1}--\texttt{gm9}, exact bounce-averaged trapped-particle fraction $f_T$ via the smooth substitution $u = \sqrt{1 - \lambda B_{\max}}$ in the Lin--Liu \& Miller integral, and the 17 normalized \texttt{torax17} \texttt{.cols} profiles) and Cartesian $(R, Z)$ fields.
+  \item \textbf{Interoperability}: Native G-EQDSK reader/writer and an optional \texttt{imas-python} exporter populating standard IMAS \texttt{equilibrium} IDSs with automatic COCOS conversion (CHEASE COCOS~2 $\to$ IMAS DD~v3 COCOS~11 or DD~v4 COCOS~17).
+\end{itemize}
