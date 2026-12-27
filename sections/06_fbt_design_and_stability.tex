@@ -1,0 +1,107 @@
+\section{Differentiable Applications: Inverse Coil Synthesis, PF-Coil Layout Design, and Vertical Stability}
+\label{sec:fbt_design}
+
+Beyond fixed-boundary equilibrium acceleration and transport coupling, \textsc{cheasax}'s $C^1$ bicubic Hermite basis, exact automatic differentiation, and batched Bordered Block-Thomas Implicit Function Theorem (IFT) directly unlock three downstream tokamak design capabilities that are inaccessible to legacy Fortran \textsc{chease}: inverse free-boundary coil-current synthesis (FBT), gradient-based PF-coil layout optimization, and linearized vertical instability growth-rate estimation.
+
+\subsection{1D Virtual-Casing Inverse Equilibrium (FBT) on \texttt{anamak} and Experimental TCV Discharges}
+\label{sec:fbt_vc}
+
+In an inverse equilibrium (FBT) problem~\cite{hofmann1988fbt}, the desired last closed flux surface (LCFS) $\partial\Omega$ and plasma profiles $(p', TT')$ are prescribed, and one seeks poloidal-field (PF) coil currents $I_a \in \mathbb{R}^{n_a}$ whose vacuum field balances the plasma self-field on $\partial\Omega$ (and creates target magnetic nulls $\nabla\Psi_{\text{tot}}(R_X, Z_X) = 0$ for diverted shapes). Because $\partial\Omega$ is prescribed, fixed-boundary \textsc{cheasax} solves the interior Grad--Shafranov problem directly in one shot, and its $C^1$-continuous boundary normal derivative $\psi_\sigma(1,\theta)$ immediately provides the exact Lackner--von Hagenow virtual-casing surface current density~\cite{lackner1976computation} without any 2D volume quadrature:
+\begin{equation}
+  K_{\text{vc}}(\theta) = \frac{B_0 R_0^2}{\mu_0}\,
+  \frac{1 + (\rho'(\theta)/\rho(\theta))^2}{R_{\text{phys}}(\theta)}\,\psi_\sigma(1,\theta)
+  \quad [\mathrm{A/rad}],
+  \label{eq:vc_current}
+\end{equation}
+scaled uniformly so $\int_0^{2\pi} K_{\text{vc}}(\theta)\,d\theta = I_p$. Evaluating the axisymmetric Green's mutual-inductance kernel $G(R, Z; R', Z')$~\cite{freidberg2014ideal} on uniform evaluation angles $\theta_i = i\Delta\theta$ and staggered source angles $\theta_{j+1/2} = (j+\tfrac{1}{2})\Delta\theta$ ($N_{\text{vc}} = 64$) eliminates the logarithmic self-singularity via the closed-form periodic Euler--Maclaurin identity
+\begin{equation}
+  \Psi_{\text{pl}}(R_i, Z_i) = \sum_{j=0}^{N_{\text{vc}}-1} G(R_i, Z_i; R_{j+1/2}, Z_{j+1/2})\,K_{\text{vc}}(\theta_{j+1/2})\Delta\theta
+  \;+\; \mu_0 R_i K_{\text{vc}}(\theta_i)\,\Delta\theta\,\ln 2,
+  \label{eq:vc_staggered}
+\end{equation}
+achieving $\sim 1.5\times 10^{-4}\,\mathrm{Wb}$ accuracy on $\partial\Omega$ and $<5\times 10^{-5}\,\mathrm{Wb}$ at exterior X-points and coils using $64\times$ fewer Green's evaluations than 2D volume Biot--Savart. Synthesizing $(I_a, \Psi_B)$ then reduces to a single $(n_a+1)\times(n_a+1)$ regularized linear least-squares solve:
+\begin{equation}
+  \begin{aligned}
+  \min_{I_a,\Psi_B}\;\;
+  &\frac{w_b^2}{N_{\text{vc}}}\|M_b I_a + \Psi_{\text{pl},b} - \Psi_B \mathbf{1}\|_2^2
+  + \lambda_I^2\|I_a\|_2^2 \\
+  &+ w_X^2\!\sum_{j=1}^{n_X}\!\Bigl[
+    (M_{X,j} I_a + \Psi_{\text{pl},X,j} - \Psi_B^{\text{sep}})^2
+    + \ell_X^2\|\nabla\Psi_{\text{tot}}(R_{X,j},Z_{X,j})\|_2^2
+  \Bigr],
+  \end{aligned}
+  \label{eq:fbt_ls}
+\end{equation}
+where diverted shapes solved on the $99.5\%$ flux surface include the known offset $\Psi_B^{\text{sep}} = \Psi_B - 0.005\,(\Psi_A - \Psi_B)$. All elliptic integrals $(K(m), E(m))$ use an exact custom-JVP arithmetic--geometric mean with small-$m$ Taylor regularization, and spatial field gradients $(\partial_R G, \partial_Z G)$ are evaluated analytically (verified to $10^{-12}$ against JAX autodiff).
+
+We verify \textsc{cheasax-fbt} ($16\times 16$ bicubic Hermite) on six equilibria spanning two machines (Table~\ref{tab:fbt_summary} and Fig.~\ref{fig:fbt_anamak_tcv}):
+\begin{enumerate}
+  \item \textbf{MEQ \texttt{anamak} benchmarks}~\cite{moret2015liuqe,meq_toolbox} (8 PF coils, Limited~\#1, Lower Single Null~\#2, and Double Null~\#4) against high-resolution ($65\times 129$) \textsc{meq} \texttt{fbt}: \textsc{cheasax-fbt} matches the LCFS flux to 0.28--1.56\,mWb, achieves sub-millitesla X-point field nulls ($|B_p(X)| = 0.11$--$0.14\,\mathrm{mT}$), and reproduces \textsc{meq}'s coil currents with Pearson correlations of 0.9812 (Limited), 0.9950 (LSN), and 0.9999 (Double Null, 1.25\% relative norm difference).
+  \item \textbf{Real experimental TCV discharges}~\cite{coda2019tcv} reconstructed by \textsc{liuqe} ($129\times 129$ EQDSK, $R_0 = 0.88\,\mathrm{m}$, $B_0 = 1.44\,\mathrm{T}$) using TCV's 16 independent PF shaping coils ($\text{E}_1$--$\text{E}_8$ at $R = 0.505\,\mathrm{m}$, $\text{F}_1$--$\text{F}_8$ at $R = 1.3095\,\mathrm{m}$): Limited positive-triangularity discharge \#82989 ($I_p = 246\,\mathrm{kA}$, shifted to $Z_a = +0.22\,\mathrm{m}$), negative-triangularity discharge \#82848 ($I_p = 113\,\mathrm{kA}$, $\delta = -0.43$), and Upper Single Null diverted discharge \#82547 ($I_p = 179\,\mathrm{kA}$). Across all three measured discharges, \textsc{cheasax} reproduces the experimental magnetic axis to 0.2--1.0\,mm and total poloidal flux swing $\Delta\Psi = \Psi_A - \Psi_B$ to 0.31--0.33\%, while synthesizing physical 16-coil shaping distributions with 0.57--2.33\,mWb LCFS RMS error and $|B_p(X)| = 0.27\,\mathrm{mT}$ at the experimental upper X-point of \#82547.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{Inverse free-boundary (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite) verification on three \textsc{meq} \texttt{anamak} topologies (8 PF coils) and three experimental TCV \textsc{liuqe} discharges (16 E/F shaping coils), together with rigid-plasma ($\gamma_{\text{rig}}$) and deformable Schur-IFT ($\gamma_{\text{nr}}$) vertical instability growth rates.}
+\label{tab:fbt_summary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Equilibrium & LCFS RMS & $|B_p(X)|$ & vs.\ Ref.\ & $\bar{n}$ & $\gamma_{\text{rig}}$ [$\mathrm{s}^{-1}$] & $\gamma_{\text{nr}}$ [$\mathrm{s}^{-1}$] & \textsc{meq} $\gamma$ [$\mathrm{s}^{-1}$] \\
+(Machine / Topology) & [mWb] & [mT] & ($I_a$ corr / $\Delta\Psi$) & & (CHEASAX) & (Schur-IFT) & (\texttt{rzp} / \texttt{fgel}) \\
+\midrule
+\texttt{anamak} \#1 (Lim.)   & 0.28 & ---        & $r = 0.9812$ & $+0.35$ & $-14.5$ & $-14.5^{\dagger}$ & $-6.3$ / $-14.6^{\dagger}$ \\
+\texttt{anamak} \#2 (LSN)    & 1.50 & 0.11       & $r = 0.9950$ & $-0.33$ & $+21.5$ & $+32.9$ & $+26.1$ / $+33.5$ \\
+\texttt{anamak} \#4 (DN)     & 1.56 & 0.13, 0.14 & $r = 0.9999$ & $-0.25$ & $+19.5$ & $+271.9$ & $+19.8$ / $+243.8$ \\
+\midrule
+TCV \#82989 (Lim.\ $+\delta$)& 0.57 & ---        & $\Delta\Psi$: $0.31\%$ & $-1.20$ & $+168$ & --- & --- \\
+TCV \#82848 (Neg.\ $\delta$) & 1.30 & ---        & $\Delta\Psi$: $0.33\%$ & $-1.55$ & $+580$ & --- & --- \\
+TCV \#82547 (USN)            & 2.33 & 0.27       & $\Delta\Psi$: $0.31\%$ & $-1.32$ & $+328$ & --- & --- \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+
+\raggedright\footnotesize
+$^{\dagger}$Pure vertical eigenmode on Limited \#1 (\textsc{meq} \texttt{fgel} slowest eigenvalue is the $-9.29\,\mathrm{s}^{-1}$ radial/Ohmic $L/R$ mode).
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_fbt_anamak_and_tcv.pdf}
+  \caption{Inverse free-boundary coil-current synthesis (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite). Top row (a--c): verification against $65\times 129$ \textsc{meq} \texttt{fbt} across Limited (\#1), Lower Single Null (\#2), and Double Null (\#4) \texttt{anamak} topologies. Bottom row (d--f): application to three measured TCV discharges reconstructed by \textsc{liuqe} using TCV's 16 PF shaping coils ($\text{E}_1$--$\text{E}_8$, $\text{F}_1$--$\text{F}_8$), including vertically shifted positive triangularity (\#82989), negative triangularity $\delta = -0.43$ (\#82848), and Upper Single Null (\#82547).}
+  \label{fig:fbt_anamak_tcv}
+\end{figure}
+
+\subsection{Differentiable PF-Coil Placement, Vertical Growth Rates, and Batched \texttt{vmap} FBT}
+\label{sec:fbt_design_stability}
+
+\paragraph{Differentiable Multi-Scenario PF-Coil Layout Design.}
+Because each target equilibrium's fixed-boundary solution and virtual-casing fields are independent of coil coordinates $(R_w, Z_w)$, differentiating the FBT objective through the closed-form linear solve~\eqref{eq:fbt_ls} and analytic Green's functions via \texttt{jax.grad} enables exact gradient-based coil-placement optimization across multiple plasma topologies simultaneously. Starting from a uniform circular 8-coil ring outside an elliptical vessel keep-out zone ($R_{\text{semi}} = 0.58\,\mathrm{m}$, $Z_{\text{semi}} = 0.62\,\mathrm{m}$, minimum inter-coil spacing $0.18\,\mathrm{m}$), 160 Adam iterations jointly optimizing all 16 coil coordinates across \texttt{anamak} Limited (\#1), LSN (\#2), and Double Null (\#4) complete in $1.52\,\mathrm{s}$ on pure CPU (Fig.~\ref{fig:fbt_design_batch}a), reducing the composite objective by $76.0\%$, cutting total coil-current energy $\sum_s \|I_{a,s}\|_2^2$ by $21.7\%$ (e.g.\ Double Null $\|I_a\|_2$: $614 \to 533\,\mathrm{kA}$), and halving LCFS flux errors on both LSN ($2.20 \to 1.20\,\mathrm{mWb}$) and DN ($3.33 \to 1.50\,\mathrm{mWb}$).
+
+\paragraph{Rigid and Deformable Vertical Instability Growth Rates.}
+Combining the converged plasma current distribution with passive/active conductor matrices $(M_{ee}, R_e)$ yields two complementary vertical-stability estimators:
+\begin{enumerate}
+  \item \textbf{Differentiable rigid-plasma growth rate ($\gamma_{\text{rig}}$, $<0.5\,\mathrm{ms}$):} From virtual work on the 2D Gauss quadrature points, $k_{\text{destab}} = \sum_q I_q\,\partial_Z^2 \Psi_{\text{ext}}(R_q, Z_q)$ and $\mathbf{m}_Z = \sum_q I_q\,\partial_Z \mathbf{M}_e(R_q, Z_q)$, the massless rigid-shift circuit dynamics reduce to the symmetric $n_e\times n_e$ generalized eigenvalue problem
+  \begin{equation}
+    \left(M_{ee} - \frac{\mathbf{m}_Z \mathbf{m}_Z^T}{k_{\text{destab}}}\right)\gamma\,\mathbf{v} = -\operatorname{diag}(R_e)\,\mathbf{v},
+    \label{eq:gamma_rigid}
+  \end{equation}
+  alongside the decay index $\bar{n}$ and ideal margin $m_s = \mathbf{m}_Z^T M_{ee}^{-1}\mathbf{m}_Z / k_{\text{destab}} - 1$. On \texttt{anamak} (Table~\ref{tab:fbt_summary}, Fig.~\ref{fig:fbt_design_batch}b), $\gamma_{\text{rig}}$ closely tracks \textsc{meq} \texttt{rzp} ($+21.5$ vs.\ $+26.1\,\mathrm{s}^{-1}$ on LSN; $+19.5$ vs.\ $+19.8\,\mathrm{s}^{-1}$ on DN), and on TCV it captures the well-known stronger vertical instability of negative triangularity ($+580\,\mathrm{s}^{-1}$ on \#82848 vs.\ $+168\,\mathrm{s}^{-1}$ on \#82989 and $+328\,\mathrm{s}^{-1}$ on \#82547).
+  \item \textbf{Exact deformable-plasma growth rate ($\gamma_{\text{nr}}$, Schur-IFT, $\sim 25\,\mathrm{ms}$):} Near the ideal stability limit—especially on high-elongation Double Null plasmas—rigid models severely underestimate $\gamma$ because plasma cross-section deformation reduces the passive restoring stiffness. Using a \emph{single} batched Bordered Block-Thomas IFT pass over $2M+1$ polar boundary harmonics $\mathbf{c}$ (solving all $2M+1$ internal current-redistribution tangents $\partial x^\star / \partial \mathbf{c}$ in one vectorized \texttt{jax.vmap} Block-Thomas back-solve), we assemble the exact Schur-complement effective inductance
+  \begin{align}
+    L_{\text{eff}}^{\text{nr}} &= M_{ee} - J_{\psi,c}\,J_{\text{fb},c}^{-1}\,J_{\text{fb},e}, \\
+    \gamma_{\text{nr}} &= \max_{\text{vert.\ mode}} \operatorname{Re}\,\operatorname{eig}\!\left(-(L_{\text{eff}}^{\text{nr}})^{-1}\operatorname{diag}(R_e)\right),
+    \label{eq:gamma_nonrigid}
+  \end{align}
+  where $J_{\text{fb},c} = dR_{\text{fb}}/d\mathbf{c}$ and $J_{\psi,c} = d\Psi_{e,\text{pl}}/d\mathbf{c}$ include full boundary deformation and internal current redistribution. Against full \textsc{meq} \texttt{fgel} linearization, Eq.~\eqref{eq:gamma_nonrigid} agrees to $0.7\%$ on Limited \#1 ($-14.45$ vs.\ $-14.55\,\mathrm{s}^{-1}$ vertical eigenmode), $1.8\%$ on LSN \#2 ($+32.91$ vs.\ $+33.53\,\mathrm{s}^{-1}$), and recovers the entire $12\times$ deformable-plasma amplification on Double Null \#4 ($+271.9$ vs.\ $+243.8\,\mathrm{s}^{-1}$, vs.\ $+19.5\,\mathrm{s}^{-1}$ rigid).
+\end{enumerate}
+
+\paragraph{Batched \texttt{jax.vmap} FBT Throughput.}
+Composing 2-level multigrid Block-Thomas fixed-boundary solves ($12\times 12$ Hermite), staggered 1D Virtual-Casing, and the FBT linear solve inside a single \texttt{jax.jit(jax.vmap(...))} kernel enables massive parallel design sweeps over Miller shape $(\kappa, \delta, R_0, Z_0, \varepsilon)$, profile peaking, and $I_p$ (Fig.~\ref{fig:fbt_design_batch}c). At batch size $B = 128$, \textsc{cheasax-fbt} synthesizes $140.4\,\mathrm{eq/s}$ ($7.12\,\mathrm{ms/eq}$) on pure CPU and $1{,}385.6\,\mathrm{eq/s}$ ($0.72\,\mathrm{ms/eq}$, $92.4\,\mathrm{ms}$ total, $9.9\times$ GPU speedup) on a single NVIDIA GPU with median LCFS flux RMS of $1.28\,\mathrm{mWb}$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_fbt_design_stability_batch.pdf}
+  \caption{Differentiable design, vertical stability, and batching capabilities of \textsc{cheasax-fbt}. (a)~Joint exact-gradient PF-coil layout optimization across \texttt{anamak} Limited (\#1), LSN (\#2), and Double Null (\#4) simultaneously ($1.52\,\mathrm{s}$ CPU, $-21.7\%$ coil current energy). (b)~Rigid ($\gamma_{\text{rig}}$) vs.\ deformable Schur-IFT ($\gamma_{\text{nr}}$) vertical growth rates benchmarked against \textsc{meq} \texttt{rzp} and \texttt{fgel}. (c)~End-to-end \texttt{jax.vmap} FBT throughput on CPU and GPU ($12\times 12$ bicubic Hermite, reaching $1{,}386\,\mathrm{eq/s}$ on GPU at $B=128$).}
+  \label{fig:fbt_design_batch}
+\end{figure}
