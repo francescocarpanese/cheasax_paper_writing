@@ -34,42 +34,49 @@ achieving $\sim 1.5\times 10^{-4}\,\mathrm{Wb}$ accuracy on $\partial\Omega$ and
 \end{equation}
 where diverted shapes solved on the $99.5\%$ flux surface include the known offset $\Psi_B^{\text{sep}} = \Psi_B - 0.005\,(\Psi_A - \Psi_B)$. All elliptic integrals $(K(m), E(m))$ use an exact custom-JVP arithmetic--geometric mean with small-$m$ Taylor regularization, and spatial field gradients $(\partial_R G, \partial_Z G)$ are evaluated analytically (verified to $10^{-12}$ against JAX autodiff).
 
-We verify \textsc{cheasax-fbt} ($16\times 16$ bicubic Hermite) on six equilibria spanning two machines (Table~\ref{tab:fbt_summary} and Fig.~\ref{fig:fbt_anamak_tcv}):
+We verify \textsc{cheasax-fbt} ($16\times 16$ bicubic Hermite) on six equilibria spanning two machines (Table~\ref{tab:fbt_summary}, Figs.~\ref{fig:fbt_anamak} and~\ref{fig:fbt_tcv}):
 \begin{enumerate}
-  \item \textbf{MEQ \texttt{anamak} benchmarks}~\cite{moret2015liuqe,meq_toolbox} (8 PF coils, Limited~\#1, Lower Single Null~\#2, and Double Null~\#4) against high-resolution ($65\times 129$) \textsc{meq} \texttt{fbt}: \textsc{cheasax-fbt} matches the LCFS flux to 0.28--1.56\,mWb, achieves sub-millitesla X-point field nulls ($|B_p(X)| = 0.11$--$0.14\,\mathrm{mT}$), and reproduces \textsc{meq}'s coil currents with Pearson correlations of 0.9812 (Limited), 0.9950 (LSN), and 0.9999 (Double Null, 1.25\% relative norm difference).
-  \item \textbf{Real experimental TCV discharges}~\cite{coda2019tcv} reconstructed by \textsc{liuqe} ($129\times 129$ EQDSK, $R_0 = 0.88\,\mathrm{m}$, $B_0 = 1.44\,\mathrm{T}$) using TCV's 16 independent PF shaping coils ($\text{E}_1$--$\text{E}_8$ at $R = 0.505\,\mathrm{m}$, $\text{F}_1$--$\text{F}_8$ at $R = 1.3095\,\mathrm{m}$): Limited positive-triangularity discharge \#82989 ($I_p = 246\,\mathrm{kA}$, shifted to $Z_a = +0.22\,\mathrm{m}$), negative-triangularity discharge \#82848 ($I_p = 113\,\mathrm{kA}$, $\delta = -0.43$), and Upper Single Null diverted discharge \#82547 ($I_p = 179\,\mathrm{kA}$). Across all three measured discharges, \textsc{cheasax} reproduces the experimental magnetic axis to 0.2--1.0\,mm and total poloidal flux swing $\Delta\Psi = \Psi_A - \Psi_B$ to 0.31--0.33\%, while synthesizing physical 16-coil shaping distributions with 0.57--2.33\,mWb LCFS RMS error and $|B_p(X)| = 0.27\,\mathrm{mT}$ at the experimental upper X-point of \#82547.
+  \item \textbf{MEQ \texttt{anamak} benchmarks}~\cite{moret2015liuqe,meq_toolbox} (8 PF coils, Limited~\#1, Lower Single Null~\#2, and Double Null~\#4) against high-resolution ($65\times 129$) \textsc{meq} \texttt{fbt} (Fig.~\ref{fig:fbt_anamak}): \textsc{cheasax-fbt} matches the LCFS flux to 0.01--1.40\,mWb, achieves $|B_p(X)| = 0.01$--$0.02\,\mathrm{mT}$ at the target nulls, and reproduces \textsc{meq} \texttt{fbt}'s coil currents coil-by-coil to better than $1\%$ relative $L_2$ error across all three topologies ($0.99\%$ Limited, $0.85\%$ LSN, $0.48\%$ Double Null; Pearson $r = 0.9999$--$1.0000$). Feeding \textsc{cheasax-fbt}'s synthesized $I_a$ directly into \textsc{meq}'s independent nonlinear forward free-boundary solver (\texttt{fgs}) recovers the prescribed target LCFS to $3.5$--$9.5\,\mathrm{mm}$ RMS (0.9--2.4\% of minor radius) across all three topologies.
+  \item \textbf{Real experimental TCV discharges}~\cite{coda2019tcv} reconstructed by \textsc{liuqe} ($129\times 129$ EQDSK, $R_0 = 0.88\,\mathrm{m}$, $B_0 = 1.44\,\mathrm{T}$) using TCV's 16 independent PF shaping coils ($\text{E}_1$--$\text{E}_8$ at $R = 0.505\,\mathrm{m}$, $\text{F}_1$--$\text{F}_8$ at $R = 1.3095\,\mathrm{m}$, Fig.~\ref{fig:fbt_tcv}): Limited positive-triangularity discharge \#82989 ($I_p = 246\,\mathrm{kA}$, shifted to $Z_a = +0.22\,\mathrm{m}$), negative-triangularity discharge \#82848 ($I_p = 113\,\mathrm{kA}$, $\delta = -0.43$), and Upper Single Null diverted discharge \#82547 ($I_p = 179\,\mathrm{kA}$). Across all three measured discharges, \textsc{cheasax} reproduces the experimental magnetic axis to 0.2--1.0\,mm and total poloidal flux swing $\Delta\Psi = \Psi_A - \Psi_B$ to 0.31--0.33\%, while synthesizing physical 16-coil shaping distributions whose 2D total-flux contour $\Psi_{\text{tot}}(R,Z;I_a)$ reproduces the target \textsc{liuqe} LCFS to $4.6$--$6.5\,\mathrm{mm}$ RMS ($0.57$--$2.33\,\mathrm{mWb}$ flux RMS, $|B_p(X)| = 0.27\,\mathrm{mT}$ at the experimental upper X-point of \#82547).
 \end{enumerate}
 
 \begin{table}[t]
 \centering
-\caption{Inverse free-boundary (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite) verification on three \textsc{meq} \texttt{anamak} topologies (8 PF coils) and three experimental TCV \textsc{liuqe} discharges (16 E/F shaping coils), together with rigid-plasma ($\gamma_{\text{rig}}$) and deformable Schur-IFT ($\gamma_{\text{nr}}$) vertical instability growth rates.}
+\caption{Inverse free-boundary (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite) verification on three \textsc{meq} \texttt{anamak} topologies (8 PF coils) and three experimental TCV \textsc{liuqe} discharges (16 E/F shaping coils), together with obtained free-boundary LCFS geometric RMS, rigid-plasma ($\gamma_{\text{rig}}$), and deformable Schur-IFT ($\gamma_{\text{nr}}$) vertical instability growth rates.}
 \label{tab:fbt_summary}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lccccccc@{}}
+\begin{tabular}{@{}lcccccccc@{}}
 \toprule
-Equilibrium & LCFS RMS & $|B_p(X)|$ & vs.\ Ref.\ & $\bar{n}$ & $\gamma_{\text{rig}}$ [$\mathrm{s}^{-1}$] & $\gamma_{\text{nr}}$ [$\mathrm{s}^{-1}$] & \textsc{meq} $\gamma$ [$\mathrm{s}^{-1}$] \\
-(Machine / Topology) & [mWb] & [mT] & ($I_a$ corr / $\Delta\Psi$) & & (CHEASAX) & (Schur-IFT) & (\texttt{rzp} / \texttt{fgel}) \\
+Equilibrium & Flux RMS & LCFS RMS & $|B_p(X)|$ & vs.\ Ref.\ & $\bar{n}$ & $\gamma_{\text{rig}}$ [$\mathrm{s}^{-1}$] & $\gamma_{\text{nr}}$ [$\mathrm{s}^{-1}$] & \textsc{meq} $\gamma$ [$\mathrm{s}^{-1}$] \\
+(Machine / Topology) & [mWb] & [mm] & [mT] & ($\|\Delta I_a\|_2 / \Delta\Psi$) & & (CHEASAX) & (Schur-IFT) & (\texttt{rzp} / \texttt{fgel}) \\
 \midrule
-\texttt{anamak} \#1 (Lim.)   & 0.28 & ---        & $r = 0.9812$ & $+0.35$ & $-14.5$ & $-14.5^{\dagger}$ & $-6.3$ / $-14.6^{\dagger}$ \\
-\texttt{anamak} \#2 (LSN)    & 1.50 & 0.11       & $r = 0.9950$ & $-0.33$ & $+21.5$ & $+32.9$ & $+26.1$ / $+33.5$ \\
-\texttt{anamak} \#4 (DN)     & 1.56 & 0.13, 0.14 & $r = 0.9999$ & $-0.25$ & $+19.5$ & $+271.9$ & $+19.8$ / $+243.8$ \\
+\texttt{anamak} \#1 (Lim.)   & 0.01 & 9.5 & ---        & $0.99\%$ ($r{=}0.9999$) & $+0.35$ & $-14.5$ & $-14.5^{\dagger}$ & $-6.3$ / $-14.6^{\dagger}$ \\
+\texttt{anamak} \#2 (LSN)    & 1.06 & 6.1 & 0.01       & $0.85\%$ ($r{=}1.0000$) & $-0.33$ & $+21.5$ & $+32.9$ & $+26.1$ / $+33.5$ \\
+\texttt{anamak} \#4 (DN)     & 1.40 & 3.5 & 0.02, 0.01 & $0.48\%$ ($r{=}1.0000$) & $-0.25$ & $+19.5$ & $+271.9$ & $+19.8$ / $+243.8$ \\
 \midrule
-TCV \#82989 (Lim.\ $+\delta$)& 0.57 & ---        & $\Delta\Psi$: $0.31\%$ & $-1.20$ & $+168$ & --- & --- \\
-TCV \#82848 (Neg.\ $\delta$) & 1.30 & ---        & $\Delta\Psi$: $0.33\%$ & $-1.55$ & $+580$ & --- & --- \\
-TCV \#82547 (USN)            & 2.33 & 0.27       & $\Delta\Psi$: $0.31\%$ & $-1.32$ & $+328$ & --- & --- \\
+TCV \#82989 (Lim.\ $+\delta$)& 0.57 & 4.9 & ---        & $\Delta\Psi$: $0.31\%$ & $-1.20$ & $+168$ & --- & --- \\
+TCV \#82848 (Neg.\ $\delta$) & 1.30 & 6.5 & ---        & $\Delta\Psi$: $0.33\%$ & $-1.55$ & $+580$ & --- & --- \\
+TCV \#82547 (USN)            & 2.33 & 4.6 & 0.27       & $\Delta\Psi$: $0.31\%$ & $-1.32$ & $+328$ & --- & --- \\
 \bottomrule
 \end{tabular}}
 \vspace{2pt}
 
 \raggedright\footnotesize
-$^{\dagger}$Pure vertical eigenmode on Limited \#1 (\textsc{meq} \texttt{fgel} slowest eigenvalue is the $-9.29\,\mathrm{s}^{-1}$ radial/Ohmic $L/R$ mode).
+$^{\dagger}$Pure vertical eigenmode on Limited \#1 (\textsc{meq} \texttt{fgel} slowest eigenvalue is the $-9.29\,\mathrm{s}^{-1}$ radial/Ohmic $L/R$ mode). Obtained LCFS RMS is evaluated via independent nonlinear \textsc{meq} \texttt{fgs} forward solves driven by \textsc{cheasax-fbt} $I_a$ (\texttt{anamak}) and 2D total flux $\Psi_{\text{tot}}(R,Z;I_a)$ (TCV).
 \end{table}
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig_fbt_anamak_and_tcv.pdf}
-  \caption{Inverse free-boundary coil-current synthesis (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite). Top row (a--c): verification against $65\times 129$ \textsc{meq} \texttt{fbt} across Limited (\#1), Lower Single Null (\#2), and Double Null (\#4) \texttt{anamak} topologies. Bottom row (d--f): application to three measured TCV discharges reconstructed by \textsc{liuqe} using TCV's 16 PF shaping coils ($\text{E}_1$--$\text{E}_8$, $\text{F}_1$--$\text{F}_8$), including vertically shifted positive triangularity (\#82989), negative triangularity $\delta = -0.43$ (\#82848), and Upper Single Null (\#82547).}
-  \label{fig:fbt_anamak_tcv}
+  \includegraphics[width=\textwidth]{figures/fig_fbt_anamak.pdf}
+  \caption{Verification of inverse free-boundary coil-current synthesis (\textsc{cheasax-fbt}, $16\times 16$ bicubic Hermite) against $65\times 129$ \textsc{meq} \texttt{fbt} on \texttt{anamak} Limited (\#1), Lower Single Null (\#2), and Double Null (\#4). Top row (a--c): prescribed target LCFS (solid blue) vs.\ actual forward free-boundary LCFS obtained by feeding \textsc{cheasax-fbt}'s coil currents into \textsc{meq} \texttt{fgs} (dashed red), with PF coil indices 1--8. Bottom row (d--f): direct coil-by-coil comparison of \textsc{meq} \texttt{fbt} vs.\ \textsc{cheasax-fbt} currents ($0.48$--$0.99\%$ relative $L_2$ difference across all three topologies).}
+  \label{fig:fbt_anamak}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_fbt_tcv.pdf}
+  \caption{Application of \textsc{cheasax-fbt} to three measured TCV discharges reconstructed by \textsc{liuqe} using TCV's 16 PF shaping coils ($\text{E}_1$--$\text{E}_8$ inboard, $\text{F}_1$--$\text{F}_8$ outboard): vertically shifted positive triangularity (\#82989), negative triangularity $\delta = -0.43$ (\#82848), and Upper Single Null (\#82547). Top row (a--c): prescribed \textsc{liuqe} LCFS (solid blue) vs.\ obtained 2D total-flux contour $\Psi_{\text{tot}}(R,Z;I_a)$ (dashed red). Bottom row (d--f): synthesized 16-coil current distributions in kA-turns.}
+  \label{fig:fbt_tcv}
 \end{figure}
 
 \subsection{Differentiable PF-Coil Placement, Vertical Growth Rates, and Batched \texttt{vmap} FBT}
