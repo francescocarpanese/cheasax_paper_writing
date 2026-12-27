@@ -1,9 +1,13 @@
 \section{Validation and Code-to-Code Benchmarks}
 \label{sec:validation}
 
-\subsection{Verification Against Compiled Fortran CHEASE}
+\paragraph{Experimental setup.}
+All CPU benchmarks were executed on a single Linux workstation equipped with an Intel Core i9-12900K processor; optional GPU batching and hybrid-transport benchmarks used an NVIDIA GeForce RTX~5080 (16\,GB) on the same host. Legacy Fortran \textsc{chease} was compiled from source with \texttt{gfortran -O2} (double precision). Software versions were Python~3.12, JAX~0.12.2 (with \texttt{jax\_enable\_x64=True}; \textsc{torax} coupling used JAX~0.9.0.1 in its dedicated environment), \textsc{veqpy} with Numba JIT, Julia~1.11.5 with \textsc{tequila.jl}~v1.5.0, and GNU Octave~8.4 for \textsc{raptor}. All reported post-JIT runtimes are medians over repeated steady-state calls after a single warm-up compilation, with explicit JIT compile and persistent XLA disk-cache load times reported separately below.
 
-We first verify \textsc{cheasax} directly against compiled Fortran \textsc{chease} (\texttt{gfortran -O2}) on three benchmark equilibria: (i) the analytic Solov'ev equilibrium (\texttt{NTCASE=1}), (ii) a nonlinear D-shaped JET equilibrium (\texttt{NTCASE=2}), and (iii) a strongly nonlinear H-mode pedestal equilibrium featuring a sharp edge $p'$ gradient and localized bootstrap $TT'$ current peak.
+\subsection{Apples-to-Apples Verification Against Compiled Fortran CHEASE}
+\label{sec:fortran_validation}
+
+We first verify \textsc{cheasax} against compiled Fortran \textsc{chease} on three canonical fixed-boundary equilibria at $24\times 24$ resolution: (i) the analytic Solov'ev equilibrium (\texttt{NTCASE=1}), (ii) a nonlinear D-shaped JET equilibrium (\texttt{NTCASE=2}), and (iii) a stiff H-mode pedestal equilibrium featuring a sharp edge pressure gradient and localized bootstrap $TT'$ peak. Figure~\ref{fig:fortran_contours} confirms close 2D poloidal flux contour agreement across all three cases, while Fig.~\ref{fig:hmode_conv} contrasts quadratic coupled-Newton convergence against slow linear Picard convergence on the stiff H-mode pedestal.
 
 \begin{figure}[htbp]
   \centering
@@ -12,27 +16,201 @@ We first verify \textsc{cheasax} directly against compiled Fortran \textsc{cheas
   \label{fig:fortran_contours}
 \end{figure}
 
-Figure~\ref{fig:fortran_contours} demonstrates close agreement in 2D flux contours and magnetic-axis location across all three regimes. On the analytic Solov'ev test, \textsc{cheasax} reproduces the theoretical $O(h^6)$ bicubic Hermite convergence rate down to machine precision. On the stiff H-mode pedestal (Fig.~\ref{fig:hmode_conv}), monolithic coupled Newton converges quadratically in 5 iterations to $\|F\|_\infty < 10^{-12}$, whereas classical Picard iteration exhibits slow linear convergence.
-
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.95\textwidth]{figures/fig2_hmode_profiles_and_convergence.png}
-  \caption{H-mode pedestal pressure and current profiles alongside Picard versus coupled Newton residual convergence histories.}
+  \caption{Stiff H-mode pedestal pressure and current profiles alongside classical Picard versus monolithic coupled Newton residual convergence histories.}
   \label{fig:hmode_conv}
 \end{figure}
 
-Figure~\ref{fig:speed_batch} summarizes single-equilibrium runtime across mesh resolutions and GPU \texttt{jax.vmap} batch scaling on an NVIDIA RTX~5080 compared against serial Fortran \textsc{chease} on an Intel Core i9-12900K.
+To ensure a strictly apples-to-apples convergence comparison—rather than comparing \textsc{chease}'s Picard iterate increment $\|\psi^{(k+1)} - \psi^{(k)}\|_{L_2}$ against Newton residuals—we import each converged Fortran \textsc{chease} solution directly into the exact discrete weak-form coupled residual operator $F(x)$ of Eq.~\eqref{eq:coupled_residual}, decomposing $\|F\|_2$ into its finite-element component $\|F_{\text{fem}}\|_2$ and magnetic-axis stationarity component $\|F_{\text{axis}}\|_2$. We evaluate both default single-pass Fortran \textsc{chease} (\texttt{NOPT=0}) and externally axis-recentered Fortran \textsc{chease} (iterating \texttt{NOPT=-2} until $|R_{\text{mag}} - R_a| < 10^{-6}$). Table~\ref{tab:apples_to_apples} summarizes pure-CPU performance and exact coupled residuals.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Apples-to-apples pure-CPU benchmark ($24\times 24$ mesh, Intel Core i9-12900K) evaluating both compiled Fortran \textsc{chease} (\texttt{gfortran -O2}) and \textsc{cheasax} on the identical discrete coupled residual $\|F\|_2$ and magnetic-axis residual $\|F_{\text{axis}}\|_2$.}
+  \label{tab:apples_to_apples}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llrrrrr@{}}
+    \toprule
+    Case & Solver (Pure CPU) & Iters & CPU (ms) & $\|F\|_2$ & $\|F_{\text{axis}}\|_2$ & Speedup \\
+    \midrule
+    Solov'ev
+      & Fortran \textsc{chease} (default)     &   0 &   52.4 & $1.20\times 10^{-11}$ & $1.20\times 10^{-11}$ & $1.0\times$ \\
+      & \textsc{cheasax} Block-Thomas         &   2 &   18.7 & $4.44\times 10^{-16}$ & $3.68\times 10^{-20}$ & $2.8\times$ \\
+      & \textbf{CHEASAX Multigrid (10$\to$24)} & \textbf{1+2} & \textbf{13.5} & $\mathbf{6.04\times 10^{-14}}$ & $\mathbf{3.73\times 10^{-19}}$ & $\mathbf{3.9\times}$ \\
+    \midrule
+    JET (\texttt{NTCASE=2})
+      & Fortran \textsc{chease} (default)     &  16 &   92.3 & $1.57\times 10^{-10}$ & $1.57\times 10^{-10}$ & $1.0\times$ \\
+      & Fortran \textsc{chease} (\texttt{NOPT=-2}) & 18 & 144.2 & $1.74\times 10^{-11}$ & $1.74\times 10^{-11}$ & $0.6\times$ \\
+      & \textsc{cheasax} Block-Thomas         &   4 &   32.1 & $6.12\times 10^{-14}$ & $1.55\times 10^{-18}$ & $2.9\times$ \\
+      & \textbf{CHEASAX Multigrid (10$\to$24)} & \textbf{2+3} & \textbf{21.4} & $\mathbf{3.21\times 10^{-13}}$ & $\mathbf{3.51\times 10^{-18}}$ & $\mathbf{4.3\times}$ \\
+    \midrule
+    Stiff H-mode
+      & Fortran \textsc{chease} (default)     & 400$^*$ & 1322.7 & $3.67\times 10^{-8}$ & $3.67\times 10^{-8}$ & $1.0\times$ \\
+      & Fortran \textsc{chease} (\texttt{NOPT=-2}) & 1400$^*$ & 4936.7 & $3.64\times 10^{-8}$ & $3.64\times 10^{-8}$ & $0.3\times$ \\
+      & \textsc{cheasax} Block-Thomas         &   6 &   59.7 & $4.98\times 10^{-17}$ & $9.12\times 10^{-21}$ & $22.2\times$ \\
+      & \textbf{CHEASAX Multigrid (10$\to$24)} & \textbf{4+3} & \textbf{32.4} & $\mathbf{4.31\times 10^{-14}}$ & $\mathbf{1.42\times 10^{-19}}$ & $\mathbf{40.8\times}$ \\
+    \bottomrule
+  \end{tabular}
+  \\[2pt]
+  \raggedright\scriptsize $^*$Default \texttt{RELAX=0.0} exhausted the \texttt{NINSCA} Picard iteration cap (\texttt{RESIDU}=$6.0\times 10^{-4}$). See Table~\ref{tab:fortran_relax_jit} for tuned \texttt{RELAX}.
+\end{table}
+
+Two findings stand out in Table~\ref{tab:apples_to_apples}. First, even when Fortran \textsc{chease} converges cleanly on JET, its single coarse-to-fine axis update leaves a residual axis off-centering $|R_{\text{mag}} - R_a| = 1.38\times 10^{-5}$ that caps $\|F_{\text{axis}}\|_2$ at $1.57\times 10^{-10}$, whereas \textsc{cheasax} drives $\|F_{\text{axis}}\|_2$ to $10^{-18}$--$10^{-21}$ while running \textbf{2.8--4.3$\times$ faster on pure CPU}. Second, on the stiff H-mode pedestal, default Fortran \textsc{chease} stalls at \texttt{RESIDU}=$6.0\times 10^{-4}$, whereas \textsc{cheasax} converges quadratically in 32.4\,ms (Multigrid) or 59.7\,ms (Block-Thomas) with zero tuning parameters.
+
+\paragraph{Fortran under-relaxation sweep and JIT compilation amortization.}
+To test whether manual Picard damping rescues Fortran \textsc{chease} on the stiff H-mode pedestal, Table~\ref{tab:fortran_relax_jit} sweeps \texttt{RELAX} $\in [0.0, 0.8]$ (\texttt{NINSCA=300}) alongside explicit \textsc{cheasax} cold JIT compile times and persistent XLA disk-cache load times (\texttt{JAX\_COMPILATION\_CACHE\_DIR}). Even at its hand-tuned optimum (\texttt{RELAX=0.5}), Fortran \textsc{chease} requires 44 Picard iterations and 219.3\,ms of CPU time—still \textbf{3.7--6.8$\times$ slower} than parameter-free \textsc{cheasax} CPU Newton (32.4--59.7\,ms)—and fails to converge for \texttt{RELAX} $\le 0.2$. Meanwhile, \textsc{cheasax}'s one-time JIT overhead (2.26\,s cold / 0.91\,s disk-cached for Block-Thomas; 4.50\,s cold / 1.60\,s disk-cached for Multigrid) is paid \emph{once} for a fixed mesh shape and reused across arbitrary boundaries and profiles, breaking even against hand-tuned Fortran \textsc{chease} in just \textbf{6--9 solves} (disk-cached) or \textbf{15--24 solves} (cold).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Left: Fortran \textsc{chease} Picard relaxation sweep (\texttt{NINSCA=300}, $24\times 24$) on the stiff H-mode pedestal. Right: \textsc{cheasax} pure-CPU JIT compile time, persistent XLA disk-cache load time, steady-state solve time, and break-even solve count against hand-tuned Fortran (\texttt{RELAX=0.5}, 219.3\,ms).}
+  \label{tab:fortran_relax_jit}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{minipage}[t]{0.42\textwidth}
+    \centering
+    \begin{tabular}{@{}rrrr@{}}
+      \toprule
+      \texttt{RELAX} & Conv. & Iters & CPU (ms) \\
+      \midrule
+      0.0 & No  & 600 & 1903.3 \\
+      0.2 & No  & 600 & 1909.4 \\
+      0.4 & Yes & 153 &  549.5 \\
+      \textbf{0.5} & \textbf{Yes} & \textbf{44} & \textbf{219.3} \\
+      0.6 & Yes &  58 &  257.3 \\
+      0.7 & Yes &  78 &  320.0 \\
+      0.8 & Yes & 119 &  445.1 \\
+      \bottomrule
+    \end{tabular}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.55\textwidth}
+    \centering
+    \begin{tabular}{@{}lrrrr@{}}
+      \toprule
+      CPU ($24^2$) & Cold & Cache & Solve & Break-even \\
+      Solver & JIT (s) & Load (s) & (ms) & (cache/cold) \\
+      \midrule
+      Block-Thomas & 2.26 & 0.91 & 59.7 &  6 / 15 eq. \\
+      Multigrid    & 4.50 & 1.60 & 32.4 &  9 / 24 eq. \\
+      \bottomrule
+    \end{tabular}
+  \end{minipage}
+\end{table}
+
+\subsection{Broad Statistical Benchmark on the CHEASE-FS Equilibrium Distribution}
+\label{sec:cheasefs_ensemble}
+
+To evaluate robustness and accuracy beyond hand-picked test cases, we generated a balanced ensemble of $N = 100$ tokamak equilibria (25~Limited, 25~Upper Single-Null [SNU], 25~Lower Single-Null [SNL], and 25~Double-Null [DN]) directly from the broadened \textsc{chease-fs} shape and profile samplers~\cite{cheasefs2025} (\texttt{inputShape} and \texttt{inputProfiles}, combining L-mode, H-mode pedestal, and bootstrap current profiles). All 100 equilibria were solved at $24\times 24$ resolution by compiled Fortran \textsc{chease} (\texttt{NSURF=6}, \texttt{RELAX=0.2}, \texttt{EPSLON}=$10^{-8}$) and by pure-CPU \textsc{cheasax} 2-level Multigrid Block-Thomas (compiled \emph{once} in 5.46\,s and reused across all 100 distinct geometries and profiles with zero recompilations), as well as in a single GPU \texttt{jax.vmap} batch of size 100.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Statistical benchmark across $N=100$ balanced equilibria sampled from the \textsc{chease-fs} distribution ($24\times 24$ mesh). Median solve times and relative discrepancies vs.\ Fortran \textsc{chease} are reported per magnetic topology and overall.}
+  \label{tab:cheasefs_ensemble}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lrrrrrrrr@{}}
+    \toprule
+    Topology ($N$) & Conv.\ F/C & Fortran & CHEASAX & CPU & \multicolumn{4}{c}{Median Diff.\ vs.\ Fortran (\%)} \\
+    \cmidrule(lr){6-9}
+     & (\%) & Med.\ (ms) & CPU (ms) & Speedup & $|\Delta R_{\text{mag}}|/a$ & $|\Delta\psi_{\min}|$ & $|\Delta\beta_p|$ & $|\Delta l_i|$ \\
+    \midrule
+    Limited (25) & 100 / 100 & 116.2 & 25.1 & $4.63\times$ & 0.001 & 0.006 & 0.070 & 0.071 \\
+    SNU (25)     & 100 / 100 & 121.4 & 27.1 & $4.48\times$ & 0.009 & 0.044 & 0.870 & 1.120 \\
+    SNL (25)     & 100 / 100 & 122.7 & 25.8 & $4.75\times$ & 0.028 & 0.077 & 0.473 & 0.849 \\
+    DN (25)      & 100 / 100 & 123.1 & 29.6 & $4.15\times$ & 0.031 & 0.078 & 0.419 & 1.022 \\
+    \midrule
+    \textbf{Overall (100)} & \textbf{100 / 100} & \textbf{121.0} & \textbf{26.4} & $\mathbf{4.58\times}$ & \textbf{0.011} & \textbf{0.035} & \textbf{0.438} & \textbf{0.741} \\
+    \bottomrule
+  \end{tabular}
+  \\[2pt]
+  \raggedright\scriptsize Optional GPU \texttt{jax.vmap(100)} on RTX~5080: \textbf{704.6\,ms total} (\textbf{7.05\,ms/eq}, \textbf{142\,eq/s}, 100/100 converged; 7.08\,s one-time compile).
+\end{table}
+
+As shown in Table~\ref{tab:cheasefs_ensemble} and Fig.~\ref{fig:cheasefs_stats}, \textsc{cheasax} achieves \textbf{100/100 convergence} to median $\|F\|_2 = 1.40\times 10^{-11}$ (max $9.78\times 10^{-11}$) at a median pure-CPU runtime of \textbf{26.4\,ms} (90th percentile 35.3\,ms) versus \textbf{121.0\,ms} for Fortran \textsc{chease}—a consistent \textbf{4.58$\times$ pure-CPU speedup} across all four magnetic topologies. Magnetic-axis and flux-minimum agreement is $0.011\%$ and $0.035\%$ median ($0.001\%$ and $0.006\%$ on smooth limited shapes, with sub-percent $0.4\%$--$1.1\%$ differences in perimeter-sensitive $\beta_p$ and $l_i$ on sharp diverted X-points arising from the 16-harmonic boundary representation vs.\ \textsc{chease}'s \texttt{NSURF=6} spline).
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.95\textwidth]{figures/fig3_speed_and_batch_scaling.png}
-  \caption{Single-equilibrium wall-clock timing (Fortran \textsc{chease} vs.\ \textsc{cheasax} CPU and GPU) and GPU \texttt{jax.vmap} batched parameter-scan throughput.}
-  \label{fig:speed_batch}
+  \includegraphics[width=0.98\textwidth]{figures/fig11_cheasefs_statistical_benchmark.png}
+  \caption{Broad $N=100$ \textsc{chease-fs} statistical benchmark ($24\times 24$): (a) 100\% convergence across Limited, SNU, SNL, and DN topologies, (b) CPU solve-time distribution versus Fortran \textsc{chease} and optional GPU \texttt{vmap} amortized time (7.05\,ms/eq), and (c) empirical CDFs of relative differences against Fortran \textsc{chease}.}
+  \label{fig:cheasefs_stats}
 \end{figure}
 
-\subsection{Three-Way Comparison: CHEASAX vs.\ VEQPy vs.\ TEQUILA.jl}
+\subsection{Monolithic \texorpdfstring{$(p', j_{\text{tor}})$}{(p', jtor)} Coupled Newton vs.\ External ITIPR Loop}
+\label{sec:jtor_results}
 
-To position \textsc{cheasax} among modern fixed-boundary equilibrium solvers, we reproduce the official \textsc{veqpy} physics validation test suite (all 6/6 tests pass in \textsc{cheasax}) and perform a 3-way accuracy--speed Pareto benchmark against \textsc{veqpy} (Numba backend) and \textsc{tequila.jl} (FE--Fourier--MXH in Julia~1.11) on three reference GEQDSK equilibria: D-shaped Solov'ev (\texttt{SOLOVEV}), tight-aspect-ratio double-null H-mode spherical tokamak (\texttt{CHEASE}), and up-down asymmetric lower-single-null DIII-D (\texttt{EFIT}).
+We benchmarked the monolithic cached-$\sigma^*$ $(p', j_{\text{tor}})$ Newton--FGMRES solver of Section~\ref{sec:jtor_newton} against a JIT-compiled external \texttt{ITIPR} fixed-point iteration (wrapping our fast Block-Thomas inner solver) on $24\times 24$ pure CPU for two strongly nonlinear cases: an H-mode pedestal and a high-$\beta_p$ diamagnetic equilibrium (where $TT'$ reverses sign across the core). Table~\ref{tab:jtor_results} confirms quadratic convergence to machine precision ($\|F_{\text{jtor}}\|_2 \approx 10^{-16}$) in just \textbf{5 Newton iterations} and 17--19 total FGMRES matvecs (3.4--3.8 matvecs per step), outperforming even the JIT-compiled external \texttt{ITIPR} loop by \textbf{1.54--1.84$\times$} while eliminating the outer fixed-point loop and its relaxation heuristics.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Prescribed $(p'(\psi_N), j_{\text{tor}}(\psi_N))$ (\texttt{NSTTP=3} / IMAS mode) pure-CPU benchmark ($24\times 24$ mesh, post-JIT).}
+  \label{tab:jtor_results}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}llrrrrr@{}}
+    \toprule
+    Case & Algorithm (Pure CPU) & Iters & Matvecs & $\|F_{\text{jtor}}\|_2$ & Time (ms) & Speedup \\
+    \midrule
+    H-mode pedestal
+      & External \texttt{ITIPR} (JIT BT inner) & 11 & -- & $4.8\times 10^{-11}$ & 412.4 & $1.00\times$ \\
+      & \textbf{Monolithic Cached-$\sigma^*$ Newton} & \textbf{5} & \textbf{17} & $\mathbf{8.4\times 10^{-17}}$ & \textbf{267.1} & $\mathbf{1.54\times}$ \\
+    \midrule
+    High-$\beta_p$
+      & External \texttt{ITIPR} (JIT BT inner) & 13 & -- & $6.1\times 10^{-11}$ & 522.8 & $1.00\times$ \\
+      & \textbf{Monolithic Cached-$\sigma^*$ Newton} & \textbf{5} & \textbf{19} & $\mathbf{1.8\times 10^{-16}}$ & \textbf{284.2} & $\mathbf{1.84\times}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Three-Way Code Comparison: CHEASAX vs.\ VEQPy vs.\ TEQUILA.jl}
+\label{sec:3way_comparison}
+
+To position \textsc{cheasax} among modern fixed-boundary solvers, we first verified that \textsc{cheasax} passes all 6/6 official \textsc{veqpy} physics validation tests (analytic Solov'ev flux/axis/safety factor, Shafranov shift scaling, elongation/triangularity dependence, and $I_p$ conservation). We then ran a 3-way accuracy--speed comparison against \textsc{veqpy} (Numba) and \textsc{tequila.jl} (Julia~1.11) on three reference GEQDSK equilibria: D-shaped Solov'ev (\texttt{SOLOVEV}), tight-aspect-ratio double-null H-mode spherical tokamak (\texttt{CHEASE}), and experimental up-down asymmetric lower-single-null DIII-D (\texttt{EFIT}).
+
+Because each code uses a different discretization and native residual norm (Section~\ref{sec:formulation_comparison}), we additionally compute two \emph{code-agnostic, pure post-processing strong-form PDE residuals} on every exported 2D flux map $\psi(R, Z)$ over the interior band $s \in [0.12, 0.94]$: (i) a conservative 2D finite-volume Grad--Shafranov residual $\|\Delta^*\psi + \mu_0 R j_\phi\|_{L_2} / \|\mu_0 R j_\phi\|_{L_2}$ and (ii) the 1D flux-surface-averaged Amp\`ere-law residual $\oint (\nabla\psi/R)\cdot d\mathbf{n} - \iint \mu_0 j_\phi\, dR\,dZ$. Table~\ref{tab:3way_strong_pde} and Figs.~\ref{fig:3way_contours}--\ref{fig:3way_pareto} present the complete results.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Three-way comparison against \textsc{veqpy} (Numba) and \textsc{tequila.jl} (Julia~1.11) across three reference GEQDSK equilibria, including independent strong-form finite-volume 2D GS residuals (FV-2D) and 1D Amp\`ere-law residuals (Amp-1D). Best accuracy per benchmark is highlighted in bold.}
+  \label{tab:3way_strong_pde}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llrrrrrr@{}}
+    \toprule
+    Case & Code / Resolution & Cold (ms) & Warm (ms) & $\psi_{\text{2D}}$ (\%) & $q$ $L_2$ (\%) & FV-2D (\%) & Amp-1D (\%) \\
+    \midrule
+    \texttt{SOLOVEV}
+      & \textsc{cheasax} ($24^2$) & 12.8 & 2.35 & 0.083 & 0.707 & 7.793 & 0.127 \\
+      & \textsc{cheasax} ($40^2$) & 20.6 & 3.64 & 0.020 & \textbf{0.688} & 2.600 & 0.113 \\
+      & \textsc{veqpy} (High)     &  3.4 & 2.47 & 0.005 & 0.852 & 0.160 & 0.115 \\
+      & \textsc{veqpy} (Ref)      & 13.7 & 8.79 & \textbf{0.002} & 0.849 & \textbf{0.129} & 0.115 \\
+      & \textsc{tequila.jl} (Ref) & 26993 & 215.7 & \textbf{0.001} & 0.699 & 0.150 & \textbf{0.068} \\
+    \midrule
+    \texttt{CHEASE}
+      & \textsc{cheasax} ($24^2$) & 66.1 & 3.39 & 0.139 & 0.647 & 15.664 & 0.821 \\
+    (DN ST)
+      & \textsc{cheasax} ($40^2$) & 300.7 & 5.26 & 0.137 & 0.680 & 11.453 & 0.413 \\
+      & \textsc{veqpy} (High)     & 22.1 & 7.51 & 0.108 & 0.252 &  3.210 & \textbf{0.372} \\
+      & \textsc{veqpy} (Ref)      & 111.1 & 16.34 & \textbf{0.084} & \textbf{0.144} & \textbf{1.879} & 0.396 \\
+      & \textsc{tequila.jl} (Ref) & 1687 & --    & 1.531 & 8.558 & 15.708 & 8.364 \\
+    \midrule
+    \texttt{EFIT}
+      & \textsc{cheasax} ($24^2$) & 29.4 & 2.38 & 0.089 & 0.167 &  6.037 & \textbf{0.064} \\
+    (DIII-D LSN)
+      & \textbf{CHEASAX ($40^2$)} & \textbf{49.2} & \textbf{5.61} & \textbf{0.018} & \textbf{0.126} & \textbf{1.696} & 0.078 \\
+      & \textsc{veqpy} (High)     & 16.0 & 11.58 & 0.146 & 1.851 &  7.960 & 0.549 \\
+      & \textsc{veqpy} (Ref)      & 33.8 & 16.49 & 0.107 & 1.864 &  6.144 & 0.391 \\
+      & \textsc{tequila.jl} (Ref) & 2168 & 225.0 & 0.244 & 1.576 &  8.541 & 1.177 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:3way_strong_pde} directly confirms the formulation analysis of Section~\ref{sec:formulation_comparison}:
+\begin{itemize}
+  \item On smooth analytic \texttt{SOLOVEV}, spectral \textsc{veqpy} excels (0.005\% $\psi_{\text{2D}}$ and 0.16\% FV-2D in 3.4\,ms), while \textsc{cheasax} reaches 0.020\% $\psi_{\text{2D}}$ and the lowest $q$-profile error (0.688\%) with 2.4--3.6\,ms warm starts.
+  \item On the experimental diverted DIII-D \texttt{EFIT} equilibrium—where sharp lower-single-null shaping challenges global MXH/Fourier harmonics—\textbf{CHEASAX ($40\times 40$) wins every single accuracy and strong-form PDE metric} (1.696\% FV-2D, 0.078\% Amp-1D, 0.018\% $\psi_{\text{2D}}$, 0.126\% $q$, $3.6\times$ lower FV-2D and $14.8\times$ lower $q$ error than \textsc{veqpy}-Ref, and $5.0\times$ lower FV-2D than \textsc{tequila.jl}-Ref), while warm-starting in just 2.4--5.6\,ms.
+  \item On the tight-aspect-ratio double-null spherical tokamak (\texttt{CHEASE}), \textsc{tequila.jl}'s Picard iteration degrades sharply (8.56\% $q$ error, 8.36\% Amp-1D), whereas both \textsc{veqpy} and \textsc{cheasax} converge robustly to $\sim 0.4\%$ Amp\`ere-law accuracy, with \textsc{cheasax} offering the fastest warm-starts (3.4--5.3\,ms).
+\end{itemize}
 
 \begin{figure}[htbp]
   \centering
@@ -44,8 +222,20 @@ To position \textsc{cheasax} among modern fixed-boundary equilibrium solvers, we
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.95\textwidth]{figures/fig10_3way_pareto.png}
-  \caption{Accuracy--speed Pareto frontier (cold-start and warm-start timing versus 2D $\psi$ and $q$-profile error) across four resolution tiers for \textsc{cheasax}, \textsc{veqpy}, and \textsc{tequila.jl}.}
+  \caption{Accuracy--speed Pareto frontier (cold-start and warm-start timing versus 2D $\psi$ and $q$-profile error) across resolution tiers for \textsc{cheasax}, \textsc{veqpy}, and \textsc{tequila.jl}.}
   \label{fig:3way_pareto}
 \end{figure}
 
-As shown in Figs.~\ref{fig:3way_contours}--\ref{fig:3way_pareto}, \textsc{cheasax} matches or surpasses the accuracy of both \textsc{veqpy} and \textsc{tequila.jl} across smooth and sharply shaped X-point geometries, while offering warm-start solve times in the millisecond regime alongside end-to-end JAX differentiability and GPU batching.
+\subsection{Optional GPU Acceleration for Batched Scans and Optimization}
+\label{sec:gpu_results}
+
+While the pure-CPU Bordered Block-Thomas solver already outperforms compiled Fortran \textsc{chease} by $4\text{--}40\times$ on single solves (Tables~\ref{tab:apples_to_apples} and~\ref{tab:cheasefs_ensemble}) and by $30\text{--}147\times$ in sequential transport coupling (Section~\ref{sec:transport_coupling}), GPU execution becomes highly advantageous when many equilibria must be solved concurrently—such as generating training datasets for neural equilibrium surrogates (\textsc{chease-fs}), performing multi-parameter MHD/scenario scans, or running parallel gradient-based batch optimization.
+
+Figure~\ref{fig:speed_batch} illustrates single-solve mesh scaling alongside \texttt{jax.vmap} batch throughput on an NVIDIA RTX~5080. Increasing batch size from $B=1$ to $B=128\text{--}512$ saturates GPU streaming multiprocessors and drops amortized time per equilibrium by more than an order of magnitude—reaching \textbf{7.05\,ms/eq} (\textbf{142\,eq/s}) across the heterogeneous $N=100$ \textsc{chease-fs} ensemble (Table~\ref{tab:cheasefs_ensemble}), a \textbf{17.2$\times$ throughput gain} over serial Fortran \textsc{chease} on CPU.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/fig3_speed_and_batch_scaling.png}
+  \caption{Left: single-equilibrium solve time across mesh resolutions (Fortran \textsc{chease} vs.\ \textsc{cheasax} CPU and GPU). Right: optional GPU \texttt{jax.vmap} batched throughput scaling for parameter scans, surrogate dataset generation, and batch optimization on an NVIDIA RTX~5080.}
+  \label{fig:speed_batch}
+\end{figure}

@@ -56,9 +56,9 @@ This avoids differentiating through the Newton loop, reduces XLA compile time, a
   \item \textbf{Periodic arc-length cubic spline (\texttt{SplineBoundary}, default for generic $(R,Z)$ lists)}: Directly interpolates an arbitrary closed contour $\{(R_k, Z_k)\}_{k=1}^N$ with $C^2$ periodic cubic splines in normalized chord arc length $\tau \in [0, 2\pi)$ (analogous to \textsc{chease} \texttt{NSURF=6}/\texttt{BNDSPL}), avoiding Fourier harmonic truncation on experimental or X-point shapes.
   \item \textbf{Real Fourier harmonics (\texttt{FourierBoundary}, opt-in)}: Smooth $M$-harmonic expansion evaluated together with its derivatives via a Chebyshev trigonometric recurrence (eliminating $O(M)$ transcendental calls per ray step).
 \end{itemize}
-For general contours with sharp X-point or double-null features (\texttt{SplineBoundary} and \texttt{FourierBoundary}), \textsc{cheasax} optionally uses \emph{isoparametric cubic-Hermite boundary quadrature}: $(\rho_s, \rho_s')$ are evaluated at the angular mesh nodes $\theta_j$ and interpolated to interior Gauss points using the same 1D cubic Hermite basis as $\psi$, preserving exact $1/\sigma$ axis regularity in the innermost radial ring without quadrature aliasing near X-points.
+For general contours with sharp X-point or double-null features, both \texttt{SplineBoundary} and \texttt{FourierBoundary} optionally use \emph{isoparametric cubic-Hermite boundary quadrature}: $(\rho_s, \rho_s')$ are evaluated at the angular mesh nodes $\theta_j$ and interpolated to interior Gauss points using the same 1D cubic Hermite basis as $\psi$, preserving exact $1/\sigma$ axis regularity in the innermost radial ring without quadrature aliasing near X-points.
 
-\subsection{Weak Formulation and $C^1$ Bicubic Hermite Finite Elements}
+\subsection{Weak Formulation and \texorpdfstring{$C^1$}{C1} Bicubic Hermite Finite Elements}
 
 Multiplying Eq.~\eqref{eq:gs_strong} by $v/R$ for any test function $v \in H^1_0(\Omega)$ and integrating by parts over $\Omega$ yields the symmetric Galerkin weak form:
 \begin{equation}
@@ -91,7 +91,7 @@ The logical domain $[0,1]\times[0,2\pi)$ is partitioned into $N_\sigma \times N_
   H_2(\xi) &= \xi^2(3-2\xi),     & H_3(\xi) &= h\,\xi^2(\xi-1),
   \label{eq:hermite_1d}
 \end{align}
-generating a $C^1$-continuous tensor-product approximation with four degrees of freedom $(\psi, \psi_\sigma, \psi_\theta, \psi_{\sigma\theta})$ at every mesh node $(i,j)$ (periodic in $j \bmod N_\theta$). Both field evaluation at quadrature points and residual assembly are written as sum-factorized tensor contractions (via \texttt{jnp.einsum}), avoiding explicit $16\times 16$ element loops and compiling to fused SIMD/GPU kernels.
+generating a $C^1$ tensor-product basis with four degrees of freedom $(\psi, \psi_\sigma, \psi_\theta, \psi_{\sigma\theta})$ at every mesh node $(i,j)$ (periodic in $j \bmod N_\theta$). Both field evaluation at quadrature points and residual assembly are written as sum-factorized tensor contractions (via \texttt{jnp.einsum}), avoiding explicit $16\times 16$ element loops and compiling to fused SIMD/GPU kernels.
 
 \paragraph{Boundary conditions and polar-origin regularity.}
 On the plasma boundary ($\sigma = 1$), $\psi(1,\theta) = 0$ implies $\psi = \psi_\theta = 0$ at all $N_\theta$ boundary nodes, leaving $2 N_\theta$ edge unknowns $(\psi_\sigma, \psi_{\sigma\theta})$. At the polar origin ($\sigma = 0$), single-valuedness and $C^1$ regularity in Cartesian $(R,Z)$ require $\psi(0,\theta) = \psi_c$, $\psi_\theta(0,\theta) = 0$, and the linear coupling (\textsc{chease} \texttt{center.f90}, Eq.~(14) of~\cite{lutjens1992chease}):
@@ -142,3 +142,81 @@ Solving Eq.~\eqref{eq:coupled_residual} by damped Newton iteration
   \label{eq:newton_step}
 \end{equation}
 with Armijo backtracking on $\|F(x)\|_2$ (preserving $\psi_c < 0$ and keeping $(R_a, Z_a)$ strictly inside $\Omega$), captures every geometric sensitivity $\partial F/\partial R_a$, $\partial F/\partial Z_a$ (via Eq.~\eqref{eq:ray_ift}) and profile-normalization sensitivity $\partial F/\partial \psi_c$ in a single step. Consequently, Eq.~\eqref{eq:newton_step} exhibits quadratic convergence to $\|F(x)\|_2 < 10^{-12}$ in 4--6 iterations with full steps ($\alpha_k = 1$) across both smooth Solov'ev equilibria and strongly nonlinear H-mode pedestals.
+
+\subsection{Comparison of Formulations: CHEASAX, VEQPy, and TEQUILA.jl}
+\label{sec:formulation_comparison}
+
+To contextualize the numerical trade-offs observed in Section~\ref{sec:validation}, it is instructive to contrast the polar finite-element formulation of \textsc{cheasax} with two modern open-source fixed-boundary equilibrium solvers: \textsc{veqpy}~\cite{veqpy2026} and \textsc{tequila.jl}~\cite{tequila2024}. Although all three solve the same axisymmetric Grad--Shafranov PDE~\eqref{eq:gs_strong}, they differ fundamentally in coordinate parameterization, basis regularity, and nonlinear solver architecture (Table~\ref{tab:formulation_comparison}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Mathematical and algorithmic comparison of \textsc{cheasax}, \textsc{veqpy}, and \textsc{tequila.jl}.}
+  \label{tab:formulation_comparison}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{2.3cm}p{4.3cm}p{4.3cm}p{4.3cm}@{}}
+    \toprule
+    Aspect & \textsc{cheasax} (JAX) & \textsc{veqpy} (Numba) & \textsc{tequila.jl} (Julia) \\
+    \midrule
+    Coordinate system &
+      Direct polar $(\sigma,\theta)$ centered on magnetic axis $(R_a, Z_a)$; $\psi(\sigma,\theta)$ is the unknown. &
+      Inverse flux coordinates $(\rho, \theta)$ via Miller Extended Harmonics (MXH)~\cite{arbon2021mxh}; flux-surface shapes $R(\rho,\theta), Z(\rho,\theta)$ are unknowns. &
+      Direct/inverse hybrid flux-aligned polar coordinates $(r,\theta)$ using MXH boundary and poloidal Fourier harmonics of $\psi(r,\theta)$. \\
+    \addlinespace[3pt]
+    Discretization &
+      $C^1$ bicubic Hermite FEM ($O(h^6)$ in $\psi$), $Q\times Q$ Gauss quadrature, local element support. &
+      Global shifted-Chebyshev radial spectral expansion + MXH poloidal harmonics; projected GS residual. &
+      1D radial cubic Hermite finite elements coupled with truncated poloidal Fourier modes ($M$ harmonics). \\
+    \addlinespace[3pt]
+    Boundary handling &
+      Exact $C^2$ periodic arc-length cubic spline (\texttt{SplineBoundary}), analytic Miller/Solov'ev, or opt-in Fourier. &
+      Truncated MXH harmonic fit to the LCFS contour (finite harmonic order $N_{\text{MXH}}$). &
+      Truncated MXH/Fourier harmonic fit to the LCFS contour (fixed poloidal mode budget $M$). \\
+    \addlinespace[3pt]
+    Axis \& nonlinear solver &
+      Monolithic coupled Newton over $(\psi_c, R_a, Z_a, u)$; exact Jacobian via analytic blocks + 3 AD JVPs. &
+      Nonlinear residual minimization (Newton/least-squares) directly over spectral MXH coefficients ($O(10\text{--}80)$ DOFs). &
+      Fixed-point Picard iteration with under-relaxation across coupled radial-Fourier harmonic blocks. \\
+    \addlinespace[3pt]
+    Strengths \& trade-offs &
+      Local $C^1$ basis resolves sharp X-points, pedestals, and arbitrary contours without Gibbs ringing; end-to-end JAX AD \& \texttt{vmap}. &
+      Exponential spectral accuracy and $\sim 1$--$3\,\text{ms}$ solves on smooth, moderate-shaping equilibria; harmonic truncation limits sharp X-points. &
+      Fast warm-starts and flexible profile inputs (COCOS~11); Picard relaxation slows on stiff H-mode pedestals and tight aspect ratio. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Two practical consequences follow directly from Table~\ref{tab:formulation_comparison}:
+\begin{enumerate}
+  \item \textbf{Smooth analytic vs.\ sharply shaped X-point regimes:} On smooth, analytic equilibria such as Solov'ev, global spectral expansions (\textsc{veqpy}) achieve rapid exponential convergence with fewer than 10--20 parameters. Conversely, on experimental diverted reconstructions (e.g.\ DIII-D \texttt{EFIT} or high-triangularity double-null shapes) and localized H-mode edge pedestals, global poloidal harmonics suffer from Gibbs-like truncation error at the X-point, whereas \textsc{cheasax}'s locally supported $C^1$ bicubic Hermite elements paired with \texttt{SplineBoundary} resolve localized curvature and steep edge gradients cleanly.
+  \item \textbf{Direct vs.\ inverse flux representation:} Inverse solvers (\textsc{veqpy}) avoid post-solve contour tracing because flux surfaces are native unknowns, making single-solve evaluation lightweight, whereas direct polar FEM (\textsc{cheasax}) guarantees single-valued, non-overlapping mesh cells by construction (no Jacobian sign flips during large Newton steps) and performs vectorized ray-traced flux-surface averaging on demand in sub-millisecond fused kernels.
+\end{enumerate}
+
+\subsection{Feature Scope Relative to Legacy Fortran CHEASE}
+\label{sec:feature_scope}
+
+\textsc{cheasax} targets the fixed-boundary Grad--Shafranov equilibrium and flux-surface-metric core of \textsc{chease} rather than its legacy MHD stability post-processors. Table~\ref{tab:feature_scope} summarizes implemented capabilities versus out-of-scope modules.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Feature scope of \textsc{cheasax} relative to legacy Fortran \textsc{chease}~\cite{lutjens1996chease}.}
+  \label{tab:feature_scope}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{4.6cm}p{2.3cm}p{8.4cm}@{}}
+    \toprule
+    Capability & Status & Notes / Implementation \\
+    \midrule
+    Fixed-boundary GS ($C^1$ Hermite) & \textbf{Supported} & Monolithic coupled Newton over $(\psi_c, R_a, Z_a, u)$ \\
+    Boundaries (\texttt{NSURF=1,2,6}) & \textbf{Supported} & Solov'ev, Miller, $C^2$ \texttt{SplineBoundary} (default), \texttt{FourierBoundary} \\
+    Profile inputs ($p', TT'$) & \textbf{Supported} & Analytic polynomial, H-mode pedestal, \texttt{CubicSplineProfile} \\
+    Nonlinear $(p', j_{\text{tor}})$ / $I^*$ (\texttt{NSTTP=2,3}) & \textbf{Supported} & Monolithic cached-$\sigma^*$ Newton--FGMRES (no outer \texttt{ITIPR}) \\
+    Current scaling (\texttt{NCSCAL=2,4}) & \textbf{Supported} & Exact fixed-profile (\texttt{NCSCAL=4}) and target-$I_p$ (\texttt{NCSCAL=2}) \\
+    Flux-surface averages \& metrics & \textbf{Supported} & $q$, shear, $I_p$, $V'$, \texttt{gm1}--\texttt{gm9}, Lin--Liu $f_T$, \texttt{torax17} \\
+    I/O \& standards export & \textbf{Supported} & G-EQDSK reader/writer, optional \texttt{imas-python} IDS (COCOS~11/17) \\
+    Ideal/resistive stability (ERATO, MARS) & Out of scope & Deferred to dedicated stability codes consuming EQDSK/IMAS \\
+    Free-boundary / coil-current equilibrium & Out of scope & Fixed-boundary solver only \\
+    Toroidal flow \& anisotropic pressure & Out of scope & Static isotropic Grad--Shafranov~\eqref{eq:gs_strong} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
